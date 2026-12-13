@@ -15,5 +15,15 @@ project uses [Semantic Versioning](https://semver.org/).
   `Available`, `List`, `Get`, `Validate`, `Ensure` (read-merge-write,
   read-back, `AllowDisruption` for writes that start a bulk update).
 - `pfsyncctl`: probe, list, status, configure, validate.
-- ABI probe (`tests/abi/probe.c`) and live tests in a disposable VNET
-  jail (`scripts/vnet-test.sh`), compared with ifconfig(8).
+- `Statistics` (net.pfsync.stats by name, VNET scope, epoch), `Diff`
+  with reset detection and `Problems`, `Settings`.
+- `Readiness`: local verdict with evidence (pf running, interface, sync
+  device and link, bulk update); the peer is always unknown.
+- `Compatibility`: message versions each side can decode and pf ruleset
+  checksums, against peer facts supplied by orchestration.
+- `Watch`: polling events (config, link, bulk, problem, reset, error).
+- `pfsyncctl`: stats, settings, health, compat, monitor.
+- ABI probe (`tests/abi/probe.c`) and live tests in disposable VNET
+  jails (`scripts/vnet-test.sh`): one node compared with ifconfig(8) and
+  sysctl(8); two pf peers for replication, no-sync, bulk update after a
+  restart, CARP demotion while it is pending, and mixed versions.

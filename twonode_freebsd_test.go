@@ -195,7 +195,10 @@ func TestTwoNode(t *testing.T) {
 
 	// Compatibility, with the peer's facts as orchestration supplies them.
 	var ca Compatibility
-	run(a, &ca, nil, "compat")
+	// Nothing known about the peer: not proven, exit 4.
+	if code := run(a, &ca, []int{4}, "compat"); code != 4 || ca.Verdict != VerdictUnknown {
+		t.Fatalf("compat without peer facts: exit %d, %+v", code, ca)
+	}
 	if ca.LocalPFChecksum == "" {
 		t.Fatal("A's pf checksum not read")
 	}

@@ -17,6 +17,8 @@ sequence numbers) are sensitive: the library does not read or print them.
   `PRIV_NET_SETIFFLAGS`.
 - It never changes pf itself: no rules, states, tables, anchors, or pf
   enable/disable, and it never flushes states.
+- Readiness and compatibility read pf's status from `/dev/pf` (read-only,
+  root); without access they say "unknown".
 - It never loads modules or changes global tunables (`pfsync_buckets`,
   `carp_demotion_factor`, `defer_delay`).
 - Writes that interrupt replication (bulk update with CARP demotion,

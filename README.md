@@ -8,7 +8,8 @@
 Read and configure FreeBSD [pfsync(4)](https://man.freebsd.org/pfsync/4),
 pf's state table replication, from Go: the sync device, the peer
 (unicast IPv4/IPv6 or multicast), update merging, deferral and the
-message version. Pure Go, no cgo, no ifconfig(8): the kernel's nvlist
+message version; its counters, local readiness with evidence, a
+compatibility report against the peer, and change events. Pure Go, no cgo, no ifconfig(8): the kernel's nvlist
 ioctls (`SIOCGETPFSYNCNV`/`SIOCSETPFSYNCNV`) through a pure-Go codec for
 libnv's packed format.
 
@@ -27,12 +28,16 @@ libnv's packed format.
 - **No create or destroy.** pfsync(4) creates `pfsync0` in every VNET
   when it loads and refuses to destroy it or create another unit; the
   library configures that interface and nothing else.
+- **Evidence, not guesses.** `Readiness` says why (pf running, sync
+  device and link, bulk update pending) and keeps the peer `unknown`: an
+  idle link proves nothing. Counter deltas reset their baseline when the
+  counters restart.
 - **Never touches pf.** No rule, state, table or pf enable/disable.
 
-> **Status:** milestone 1 of the [plan](FEATURES.md) is done:
-> configuration, CLI, ABI evidence (libnv byte-identical, live tests on
-> 14.5 and 15.1). Statistics, readiness, events and two-node
-> tests are milestone 2.
+> **Status:** milestones 1 and 2 of the [plan](FEATURES.md):
+> configuration, statistics, readiness, compatibility, events, CLI; ABI
+> evidence (libnv byte-identical) and live tests on 14.5 and 15.1,
+> including two pf peers in VNET jails.
 
 ## Requirements
 
@@ -64,6 +69,24 @@ res, err := c.Ensure(ctx, pfsync.Config{
 Run it with `DryRun: true` first: `Result.Steps` lists the changes and
 `Result.Disruptive` says whether they start a bulk update.
 
+## Observing
+
+```go
+r, _ := c.Readiness(ctx, "")       // r.Local, r.Bulk, r.Evidence; r.Peer is unknown
+a, _ := c.Statistics(ctx)          // VNET-wide counters, by name
+// ...
+b, _ := c.Statistics(ctx)
+d := pfsync.Diff(a, b)             // d.Reset when the counters restarted
+for _, p := range d.Problems() {   // badif, badttl, badact, badstate, oerrors, ...
+	log.Print(p.Counter, p.Increase, p.Meaning)
+}
+w, _ := c.Watch(ctx, pfsync.WatchOptions{})
+for e := range w.Events() { /* snapshot, config, link, bulk, problem, reset, error */ }
+```
+
+`pf` running and the ruleset checksum come from `/dev/pf`, which needs
+root; without it they are reported unknown, not guessed.
+
 ## pfsyncctl
 
 ```sh
@@ -74,10 +97,16 @@ pfsyncctl configure --sync-device vlan100 --sync-peer 172.16.100.2 --up \
     --allow-disruption --apply
 pfsyncctl validate --sync-device vlan100 --sync-peer fe80::2%vlan100
 pfsyncctl configure --no-sync-device --down --allow-disruption --apply        # stop
+pfsyncctl health                      # local readiness with evidence
+pfsyncctl stats                       # net.pfsync.stats, named
+pfsyncctl compat --peer-version 1400 --peer-versions 1301,1400 \
+    --peer-pf-checksum 0x...          # facts about the peer from orchestration
+pfsyncctl monitor --json              # config, link, bulk, error-counter events
 ```
 
 Every change is planned and printed unless `--apply` is given. Exit
-codes: 0 success, 1 error, 2 usage, 3 partially applied or indeterminate.
+codes: 0 success, 1 error, 2 usage, 3 partially applied or indeterminate,
+4 not ready (`health`) or not proven compatible (`compat`).
 
 ## What the kernel allows
 

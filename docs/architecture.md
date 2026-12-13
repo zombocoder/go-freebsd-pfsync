@@ -63,6 +63,27 @@ orders, refuses descriptors, duplicate names, unclosed lists and
 markers in the wrong place, and bounds nesting (32) and pair count
 (65536). The ABI probe compares its output with libnv's byte for byte.
 
+## Observation
+
+- `net.pfsync.stats` is one VNET-wide `struct pfsyncstats`: 16 counters,
+  then packets per action in and out, `PFSYNC_ACT_MAX` each (15 on 14.x,
+  17 on 15.x); the decoder derives the action count from the size and
+  the ABI probe checks it. There are no per-interface counters.
+- The epoch is `kern.boottime`; a new VNET starts from zero too, but a
+  process cannot change VNET. `netstat -s -p pfsync -z` zeroes the
+  counters: `Diff` sees a counter go down and resets its baseline.
+- pf's state comes from `DIOCGETSTATUSNV` on `/dev/pf` (`running`,
+  `states`, `chksum`), read-only.
+- The message version is what a node sends; `pfsync_input` dispatches on
+  each message's action, so a kernel decodes every version it has and
+  counts unknown actions as `badact`. `badver` is the packet header's
+  protocol version, which has not changed.
+- `PFSYNCF_OK` returns both when a bulk update completes and when the
+  kernel gives up after 12 tries; only the peer's bulk status messages
+  (`in.bus`) tell them apart.
+- There is no change notification: `Watch` polls, and after a failed
+  read it sends a snapshot, because whatever happened between is lost.
+
 ## Ensure
 
 1. Probe: pf and pfsync loaded (`net.pf`, `net.pfsync`), versions from
