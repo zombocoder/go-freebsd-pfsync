@@ -2,8 +2,8 @@
 
 | Release | Interface | Message versions | Verified |
 |---|---|---|---|
-| 14.5 | `SIOCGETPFSYNCNV`/`SIOCSETPFSYNCNV` (nvlist) | 1301, 1400 (default 1400) | source comparison; live tests pending |
-| 15.1 | same | 1301, 1400, 1500 (default 1500) | source comparison; live tests pending |
+| 14.5 | `SIOCGETPFSYNCNV`/`SIOCSETPFSYNCNV` (nvlist) | 1301, 1400 (default 1400) | CI: ABI probe and live tests in a VNET jail, 14.5-RELEASE amd64 ([abi](../tests/results/14.5/amd64/abi.json), [live](../tests/results/14.5/amd64/live.json)) |
+| 15.1 | same | 1301, 1400, 1500 (default 1500) | CI: ABI probe and live tests in a VNET jail, 15.1-RELEASE-p6 amd64 ([abi](../tests/results/15.1/amd64/abi.json), [live](../tests/results/15.1/amd64/live.json)) |
 
 The handlers, keys and nvlist format are identical in releng/14.5 and
 releng/15.1 (`sys/netpfil/pf/if_pfsync.c`, `pfsync_nv.c`,

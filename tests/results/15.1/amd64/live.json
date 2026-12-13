@@ -1,0 +1,59 @@
+{
+  "capabilities": {
+    "pf": true,
+    "pfsync": true,
+    "interfaces": [
+      "pfsync0"
+    ],
+    "max_interfaces": 1,
+    "versions": [
+      1301,
+      1400,
+      1500
+    ],
+    "default_version": 1500,
+    "peer_families": [
+      "inet",
+      "inet6"
+    ],
+    "osreldate": 1501000
+  },
+  "configured": {
+    "interface": "pfsync0",
+    "index": 7,
+    "enabled": true,
+    "sync_device": "epair0a",
+    "sync_peer": "192.0.2.2",
+    "multicast": false,
+    "max_updates": 64,
+    "defer": true,
+    "version": 1500,
+    "sync_ok": false,
+    "mtu": 1500,
+    "observed_at": "2026-12-13T12:49:05.533173479Z"
+  },
+  "freebsd-version": [
+    "15.1-RELEASE-p6",
+    "15.1-RELEASE-p6"
+  ],
+  "hw.machine_arch": "amd64",
+  "ifconfig pfsync0 create": "ifconfig: interface pfsync0 already exists",
+  "ifconfig pfsync0 destroy": "ifconfig: SIOCIFDESTROY: Invalid argument",
+  "ifconfig pfsync1 create": "ifconfig: SIOCIFCREATE2 (pfsync1): Invalid argument",
+  "initial": {
+    "interface": "pfsync0",
+    "index": 7,
+    "enabled": false,
+    "sync_device": "",
+    "multicast": true,
+    "max_updates": 128,
+    "defer": false,
+    "version": 1500,
+    "sync_ok": true,
+    "mtu": 1500,
+    "observed_at": "2026-12-13T12:49:05.521242088Z"
+  },
+  "kern.osreldate": "1501000",
+  "kern.osrelease": "15.1-RELEASE-p6",
+  "result": "pass"
+}

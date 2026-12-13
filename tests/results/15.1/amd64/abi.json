@@ -1,0 +1,41 @@
+{
+  "constants": {
+    "AF_INET": 2,
+    "AF_INET6": 28,
+    "IFF_UP": 1,
+    "IFNAMSIZ": 16,
+    "IFR_CAP_NV_MAXBUFSIZE": 2097152,
+    "INADDR_PFSYNC_GROUP": 3758096624,
+    "PFSYNCF_DEFER": 2,
+    "PFSYNCF_OK": 1,
+    "PFSYNC_ACT_MAX": 17,
+    "PFSYNC_MSG_VERSION_DEFAULT": 1500,
+    "SIOCGETPFSYNCNV": 3223349754,
+    "SIOCGIFFLAGS": 3223349521,
+    "SIOCSETPFSYNCNV": 2149607929,
+    "SIOCSIFFLAGS": 2149607696,
+    "offsetof.ifr_cap_nv.buf_length": 16,
+    "offsetof.ifr_cap_nv.buffer": 24,
+    "offsetof.ifr_cap_nv.length": 20,
+    "offsetof.ifr_flags": 16,
+    "offsetof.ifr_flagshigh": 18,
+    "offsetof.sin6_addr": 8,
+    "offsetof.sin6_scope_id": 24,
+    "offsetof.sin_addr": 4,
+    "sizeof.ifreq": 32,
+    "sizeof.pfsyncstats": 400,
+    "sizeof.sockaddr_in": 16,
+    "sizeof.sockaddr_in6": 28
+  },
+  "freebsd-version": [
+    "15.1-RELEASE-p6",
+    "15.1-RELEASE-p6"
+  ],
+  "hw.machine_arch": "amd64",
+  "kern.osreldate": "1501000",
+  "kern.osrelease": "15.1-RELEASE-p6",
+  "nvlist_golden": {
+    "config": true,
+    "types": true
+  }
+}

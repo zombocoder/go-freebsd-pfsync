@@ -29,8 +29,9 @@ libnv's packed format.
   library configures that interface and nothing else.
 - **Never touches pf.** No rule, state, table or pf enable/disable.
 
-> **Status:** milestone 1 of the [plan](FEATURES.md): configuration,
-> CLI, ABI evidence. Statistics, readiness, events and two-node
+> **Status:** milestone 1 of the [plan](FEATURES.md) is done:
+> configuration, CLI, ABI evidence (libnv byte-identical, live tests on
+> 14.5 and 15.1). Statistics, readiness, events and two-node
 > tests are milestone 2.
 
 ## Requirements
