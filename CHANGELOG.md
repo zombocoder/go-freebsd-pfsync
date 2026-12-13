@@ -6,6 +6,11 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-13
+
+First release. Supports FreeBSD 14.5 and 15.1 (amd64, arm64) with pf(4)
+and pfsync(4) loaded.
+
 ### Added
 
 - Pure-Go codec for libnv's packed nvlist format: every type but
@@ -27,3 +32,6 @@ project uses [Semantic Versioning](https://semver.org/).
   jails (`scripts/vnet-test.sh`): one node compared with ifconfig(8) and
   sysctl(8); two pf peers for replication, no-sync, bulk update after a
   restart, CARP demotion while it is pending, and mixed versions.
+
+[Unreleased]: https://github.com/zombocoder/go-freebsd-pfsync/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/zombocoder/go-freebsd-pfsync/releases/tag/v0.1.0
