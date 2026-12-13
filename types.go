@@ -63,7 +63,8 @@ type Status struct {
 	SyncDevice string `json:"sync_device"`
 	// SyncPeer is the configured peer; MulticastGroup or MulticastGroup6
 	// for multicast, and invalid before the first configuration.
-	// Link-local IPv6 peers carry their zone.
+	// Link-local IPv6 peers carry their zone (MulticastGroup6 does not:
+	// its scope is the sync device).
 	SyncPeer netip.Addr `json:"sync_peer,omitzero"`
 	// Multicast: updates go to a multicast group, not a unicast peer.
 	Multicast  bool    `json:"multicast"`

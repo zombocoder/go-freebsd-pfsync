@@ -221,7 +221,9 @@ func (c *Client) status(i iface, ifs []iface) (Status, error) {
 // scoped IPv6 peer as an interface name (or number when unknown).
 func peerAddr(p abi.Peer, ifs []iface) netip.Addr {
 	a := p.Addr
-	if !a.Is6() || p.ScopeID == 0 {
+	// The kernel reports the IPv6 group with the sync device as scope;
+	// it is always that device, so the group is returned without it.
+	if !a.Is6() || p.ScopeID == 0 || a == MulticastGroup6 {
 		return a
 	}
 	for _, i := range ifs {

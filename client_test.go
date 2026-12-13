@@ -301,6 +301,19 @@ func TestErrorMapping(t *testing.T) {
 	}
 }
 
+func TestPeerAddr(t *testing.T) {
+	ifs := []iface{{Index: 3, Name: "vlan100"}}
+	if a := peerAddr(abi.Peer{Addr: MulticastGroup6, ScopeID: 3}, ifs); a != MulticastGroup6 {
+		t.Errorf("group: %v", a)
+	}
+	if a := peerAddr(abi.Peer{Addr: netip.MustParseAddr("fe80::2"), ScopeID: 3}, ifs); a.String() != "fe80::2%vlan100" {
+		t.Errorf("link-local: %v", a)
+	}
+	if a := peerAddr(abi.Peer{Addr: netip.MustParseAddr("fe80::2"), ScopeID: 7}, ifs); a.String() != "fe80::2%7" {
+		t.Errorf("unknown scope: %v", a)
+	}
+}
+
 func TestIsPfsyncName(t *testing.T) {
 	for name, want := range map[string]bool{"pfsync0": true, "pfsync1": true, "pfsync": false, "pfsync01": false, "pfsyncx": false, "em0": false, "pfsync123456789": false} {
 		if isPfsyncName(name) != want {
