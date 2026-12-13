@@ -1,0 +1,19 @@
+# Compatibility
+
+| Release | Interface | Message versions | Verified |
+|---|---|---|---|
+| 14.5 | `SIOCGETPFSYNCNV`/`SIOCSETPFSYNCNV` (nvlist) | 1301, 1400 (default 1400) | source comparison; live tests pending |
+| 15.1 | same | 1301, 1400, 1500 (default 1500) | source comparison; live tests pending |
+
+The handlers, keys and nvlist format are identical in releng/14.5 and
+releng/15.1 (`sys/netpfil/pf/if_pfsync.c`, `pfsync_nv.c`,
+`sys/contrib/libnv`); 15.x adds message version 1500 and makes it the
+default. `PFSYNC_ACT_MAX`, and so the size of `net.pfsync.stats`, differs
+(15 and 17 actions).
+
+- Releases before 14.0 are not supported.
+- 64-bit platforms only (amd64, arm64): the ioctl structure is built for
+  a 32-byte `struct ifreq` with 8-byte pointers.
+- Scope: the calling process's VNET; each VNET has its own `pfsync0`.
+- The legacy `SIOCSETPFSYNC`/`SIOCGETPFSYNC` (IPv4 only, no version) are
+  not used.

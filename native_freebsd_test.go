@@ -1,0 +1,309 @@
+//go:build freebsd
+
+package pfsync
+
+import (
+	"context"
+	"errors"
+	"net/netip"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// TestNativeReadOnly runs anywhere: it needs neither privilege nor
+// pfsync(4).
+func TestNativeReadOnly(t *testing.T) {
+	c, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	ctx := context.Background()
+	caps, err := c.Available(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("capabilities: %+v", caps)
+	if len(caps.Versions) == 0 {
+		t.Fatalf("no versions for osreldate %d", caps.OSRelDate)
+	}
+	if _, err := c.List(ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// ifconfigPfsync parses ifconfig(8)'s view of a pfsync interface, the
+// test oracle: syncdev, syncpeer (absent for the IPv4 group), maxupd,
+// defer, version, syncok, and "up" from the flags.
+func ifconfigPfsync(t *testing.T, name string) map[string]string {
+	t.Helper()
+	out, err := exec.Command("ifconfig", name).CombinedOutput()
+	if err != nil {
+		t.Fatalf("ifconfig %s: %v\n%s", name, err, out)
+	}
+	m := map[string]string{"up": "false"}
+	for _, line := range strings.Split(string(out), "\n") {
+		f := strings.Fields(line)
+		if len(f) > 1 && f[0] == name+":" && (strings.Contains(f[1], "<UP,") || strings.Contains(f[1], "<UP>")) {
+			m["up"] = "true"
+		}
+		for i := 0; i+1 < len(f); i++ {
+			if k, ok := strings.CutSuffix(f[i], ":"); ok {
+				switch k {
+				case "syncdev", "syncpeer", "maxupd", "defer", "version", "syncok":
+					m[k] = f[i+1]
+				}
+			}
+		}
+	}
+	return m
+}
+
+func checkOracle(t *testing.T, s Status) {
+	t.Helper()
+	m := ifconfigPfsync(t, s.Interface)
+	want := map[string]string{
+		"maxupd":  strconv.Itoa(int(s.MaxUpdates)),
+		"defer":   onOff(s.Defer),
+		"version": strconv.Itoa(int(s.Version)),
+		"syncok":  map[bool]string{true: "1", false: "0"}[s.SyncOK],
+		"up":      map[bool]string{true: "true", false: "false"}[s.Enabled],
+	}
+	if s.SyncDevice != "" {
+		want["syncdev"] = s.SyncDevice
+	}
+	if s.SyncPeer.IsValid() && s.SyncPeer != MulticastGroup {
+		want["syncpeer"] = s.SyncPeer.String()
+	}
+	for k, w := range want {
+		g := m[k]
+		if k == "syncok" && g != w {
+			// syncok can flip between the two reads (a bulk update
+			// ending); report, do not fail.
+			t.Logf("syncok: library %s, ifconfig %s", w, g)
+			continue
+		}
+		if g != w {
+			t.Errorf("%s: ifconfig %q, library %q (ifconfig: %v)", k, g, w, m)
+		}
+	}
+	for _, k := range []string{"syncdev", "syncpeer"} {
+		if _, ok := want[k]; !ok && m[k] != "" {
+			t.Errorf("%s: ifconfig %q, library none", k, m[k])
+		}
+	}
+}
+
+// TestNativeLifecycle needs root, pf(4) and pfsync(4), and runs only in
+// a disposable VNET jail (PFSYNC_LIVE=1), with PFSYNC_SYNCDEV naming an
+// interface of the jail with PFSYNC_LOCAL4/PFSYNC_LOCAL6 configured and
+// PFSYNC_PEER4/PFSYNC_PEER6 on its subnet (see scripts/vnet-test.sh).
+func TestNativeLifecycle(t *testing.T) {
+	if os.Getenv("PFSYNC_LIVE") != "1" {
+		t.Skip("set PFSYNC_LIVE=1 inside a disposable VNET jail (scripts/vnet-test.sh)")
+	}
+	dev := os.Getenv("PFSYNC_SYNCDEV")
+	peer4 := netip.MustParseAddr(os.Getenv("PFSYNC_PEER4"))
+	peer6 := netip.MustParseAddr(os.Getenv("PFSYNC_PEER6"))
+	local4 := netip.MustParseAddr(os.Getenv("PFSYNC_LOCAL4"))
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	c, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	caps, err := c.Available(ctx)
+	if err != nil || caps.Reason != "" {
+		t.Fatalf("not available: %+v %v", caps, err)
+	}
+	if len(caps.Interfaces) != 0 {
+		t.Fatalf("the jail already has %v", caps.Interfaces)
+	}
+	ev := map[string]any{"capabilities": caps}
+	defer func() {
+		c.Destroy(context.Background(), DefaultInterface, DestroyOptions{AllowConfigured: true})
+	}()
+
+	// Create and configure in one Ensure; dry run first.
+	cfg := Config{SyncDevice: &dev, SyncPeer: &peer4, MaxUpdates: ptr(uint8(64)), Defer: ptr(true), Enabled: ptr(true)}
+	res, err := c.Ensure(ctx, cfg, EnsureOptions{Create: true, DryRun: true})
+	if err != nil || len(res.Steps) != 3 || !res.Disruptive {
+		t.Fatalf("dry run: %+v %v", res, err)
+	}
+	if _, err := c.Get(ctx, DefaultInterface); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("dry run created the interface: %v", err)
+	}
+	if _, err := c.Ensure(ctx, cfg, EnsureOptions{Create: true}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("without AllowDisruption: %v", err)
+	}
+	res, err = c.Ensure(ctx, cfg, EnsureOptions{Create: true, AllowDisruption: true})
+	if err != nil {
+		t.Fatalf("ensure: %v\n%+v", err, res)
+	}
+	st, err := c.Get(ctx, DefaultInterface)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.SyncDevice != dev || st.SyncPeer != peer4 || st.MaxUpdates != 64 || !st.Defer || !st.Enabled || st.Version != caps.DefaultVersion {
+		t.Fatalf("status %+v", st)
+	}
+	checkOracle(t, st)
+	ev["configured"] = st
+
+	// Idempotent: nothing written.
+	res, err = c.Ensure(ctx, cfg, EnsureOptions{})
+	if err != nil || len(res.Steps) != 0 || res.Changed {
+		t.Fatalf("second ensure: %+v %v", res, err)
+	}
+	// One field; the rest kept.
+	res, err = c.Ensure(ctx, Config{MaxUpdates: ptr(uint8(0))}, EnsureOptions{AllowDisruption: true})
+	if err != nil || len(res.Steps) != 1 {
+		t.Fatalf("maxupd: %+v %v", res, err)
+	}
+	st, _ = c.Get(ctx, DefaultInterface)
+	if st.MaxUpdates != 0 || st.SyncDevice != dev || st.SyncPeer != peer4 || !st.Defer {
+		t.Fatalf("fields not kept: %+v", st)
+	}
+	checkOracle(t, st)
+
+	// Every supported version, then back to the default.
+	for _, v := range append(append([]Version{}, caps.Versions...), caps.DefaultVersion) {
+		if _, err := c.Ensure(ctx, Config{Version: &v}, EnsureOptions{AllowDisruption: true}); err != nil {
+			t.Fatalf("version %d: %v", v, err)
+		}
+		st, _ = c.Get(ctx, DefaultInterface)
+		if st.Version != v {
+			t.Fatalf("version %d: kernel has %d", v, st.Version)
+		}
+		checkOracle(t, st)
+	}
+	if _, err := c.Ensure(ctx, Config{Version: ptr(Version(1300))}, EnsureOptions{AllowDisruption: true}); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("version 1300: %v", err)
+	}
+
+	// Peers: IPv6 global, IPv6 link-local with zone, IPv6 and IPv4
+	// multicast.
+	ll := linkLocal(t, dev)
+	peers := []netip.Addr{peer6, ll, MulticastGroup6, MulticastGroup, peer4}
+	for _, p := range peers {
+		if _, err := c.Ensure(ctx, Config{SyncPeer: &p, Defer: ptr(false)}, EnsureOptions{AllowDisruption: true}); err != nil {
+			t.Fatalf("peer %v: %v", p, err)
+		}
+		st, _ = c.Get(ctx, DefaultInterface)
+		if st.SyncPeer != p {
+			t.Fatalf("peer %v: kernel has %v", p, st.SyncPeer)
+		}
+		if st.Multicast != p.IsMulticast() {
+			t.Fatalf("peer %v: multicast %v", p, st.Multicast)
+		}
+		checkOracle(t, st)
+	}
+
+	// Rejected before reaching the kernel.
+	for name, bad := range map[string]Config{
+		"missing device": {SyncDevice: ptr("epair999b")},
+		"loopback":       {SyncDevice: ptr("lo0")},
+		"self peer":      {SyncPeer: &local4},
+		"zone-less ll":   {SyncPeer: ptr(ll.WithZone(""))},
+	} {
+		if _, err := c.Ensure(ctx, bad, EnsureOptions{AllowDisruption: true}); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+	// The kernel's own refusal of a second unit.
+	if _, err := c.Create(ctx, "pfsync1"); !errors.Is(err, ErrInvalid) || !errors.Is(err, syscall.EINVAL) {
+		t.Errorf("pfsync1: %v", err)
+	}
+	if _, err := c.Create(ctx, DefaultInterface); !errors.Is(err, ErrConflict) {
+		t.Errorf("second pfsync0: %v", err)
+	}
+
+	// Down needs AllowDisruption while configured; up again.
+	if _, err := c.Ensure(ctx, Config{Enabled: ptr(false)}, EnsureOptions{}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("down without AllowDisruption: %v", err)
+	}
+	if _, err := c.Ensure(ctx, Config{Enabled: ptr(false)}, EnsureOptions{AllowDisruption: true}); err != nil {
+		t.Fatal(err)
+	}
+	st, _ = c.Get(ctx, DefaultInterface)
+	checkOracle(t, st)
+	if st.Enabled {
+		t.Fatal("still up")
+	}
+
+	// Remove the sync device; destroy needs AllowConfigured only while
+	// one is set.
+	if err := c.Destroy(ctx, DefaultInterface, DestroyOptions{}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("destroy configured: %v", err)
+	}
+	if _, err := c.Ensure(ctx, Config{SyncDevice: ptr("")}, EnsureOptions{AllowDisruption: true}); err != nil {
+		t.Fatal(err)
+	}
+	st, _ = c.Get(ctx, DefaultInterface)
+	if st.SyncDevice != "" {
+		t.Fatalf("syncdev kept: %+v", st)
+	}
+	checkOracle(t, st)
+	if err := c.Destroy(ctx, DefaultInterface, DestroyOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Get(ctx, DefaultInterface); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("after destroy: %v", err)
+	}
+	ev["result"] = "pass"
+	writeEvidence(t, "live.json", ev)
+}
+
+// linkLocal returns the link-local address of dev's peer: the jail's own
+// link-local address with the last byte changed, zoned to dev.
+func linkLocal(t *testing.T, dev string) netip.Addr {
+	t.Helper()
+	out, err := exec.Command("ifconfig", dev, "inet6").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range strings.Fields(string(out)) {
+		a, err := netip.ParseAddr(f)
+		if err == nil && a.IsLinkLocalUnicast() {
+			b := a.WithZone("").As16()
+			b[15] ^= 0xff
+			return netip.AddrFrom16(b).WithZone(dev)
+		}
+	}
+	t.Fatalf("%s has no link-local address", dev)
+	return netip.Addr{}
+}
+
+// TestNativeUnprivileged runs as an unprivileged user against an
+// existing interface (PFSYNC_UNPRIV=1): reads work, writes fail with
+// ErrPermission.
+func TestNativeUnprivileged(t *testing.T) {
+	if os.Getenv("PFSYNC_UNPRIV") != "1" {
+		t.Skip("set PFSYNC_UNPRIV=1 as an unprivileged user with pfsync0 present")
+	}
+	if os.Geteuid() == 0 {
+		t.Fatal("running as root")
+	}
+	c, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	ctx := context.Background()
+	if _, err := c.Get(ctx, DefaultInterface); err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	_, err = c.Ensure(ctx, Config{MaxUpdates: ptr(uint8(7))}, EnsureOptions{AllowDisruption: true})
+	if !errors.Is(err, ErrPermission) || errors.Is(err, ErrPartialApply) {
+		t.Fatalf("write: %v", err)
+	}
+	if err := c.Destroy(ctx, DefaultInterface, DestroyOptions{AllowConfigured: true}); !errors.Is(err, ErrPermission) {
+		t.Fatalf("destroy: %v", err)
+	}
+}
