@@ -8,8 +8,8 @@ project uses [Semantic Versioning](https://semver.org/).
 
 ## [0.1.0] - 2026-12-13
 
-First release. Supports FreeBSD 14.5 and 15.1 (amd64, arm64) with pf(4)
-and pfsync(4) loaded.
+First release. Supports FreeBSD 14.5 and 15.1 with pf(4) and pfsync(4)
+loaded; live-tested on amd64, built for arm64.
 
 ### Added
 
