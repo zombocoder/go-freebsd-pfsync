@@ -16,5 +16,8 @@ default. `PFSYNC_ACT_MAX`, and so the size of `net.pfsync.stats`, differs
   a 32-byte `struct ifreq` with 8-byte pointers.
 - Scope: the calling process's VNET; each VNET has its own `pfsync0`,
   created by the kernel and not destroyable.
+- ifconfig(8) on 15.1 can print a random `syncpeer` for an interface
+  that has none: `pfsync_status` does not initialize its sockaddr when
+  the kernel sends no peer. The library reports no peer.
 - The legacy `SIOCSETPFSYNC`/`SIOCGETPFSYNC` (IPv4 only, no version) are
   not used.

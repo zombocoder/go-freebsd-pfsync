@@ -96,10 +96,16 @@ func checkOracle(t *testing.T, s Status) {
 			t.Errorf("%s: ifconfig %q, library %q (ifconfig: %v)", k, g, w, m)
 		}
 	}
-	for _, k := range []string{"syncdev", "syncpeer"} {
-		if _, ok := want[k]; !ok && m[k] != "" {
-			t.Errorf("%s: ifconfig %q, library none", k, m[k])
-		}
+	if _, ok := want["syncdev"]; !ok && m["syncdev"] != "" {
+		t.Errorf("syncdev: ifconfig %q, library none", m["syncdev"])
+	}
+	if !s.SyncPeer.IsValid() && m["syncpeer"] != "" {
+		// When the kernel sends no peer, ifconfig's pfsync_status prints
+		// its uninitialized struct sockaddr_storage if the garbage looks
+		// like AF_INET (seen on 15.1): not an oracle for this case.
+		t.Logf("syncpeer: ifconfig %q from uninitialized memory, library none", m["syncpeer"])
+	} else if _, ok := want["syncpeer"]; !ok && m["syncpeer"] != "" {
+		t.Errorf("syncpeer: ifconfig %q, library %v", m["syncpeer"], s.SyncPeer)
 	}
 }
 
