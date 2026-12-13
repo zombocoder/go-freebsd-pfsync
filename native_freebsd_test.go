@@ -78,6 +78,10 @@ func checkOracle(t *testing.T, s Status) {
 	}
 	if s.SyncPeer.IsValid() && s.SyncPeer != MulticastGroup {
 		want["syncpeer"] = s.SyncPeer.String()
+		if s.SyncPeer == MulticastGroup6 && s.SyncDevice != "" {
+			// ifconfig prints the group with its scope, the sync device.
+			want["syncpeer"] += "%" + s.SyncDevice
+		}
 	}
 	for k, w := range want {
 		g := m[k]
