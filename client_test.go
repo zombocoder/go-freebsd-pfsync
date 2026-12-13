@@ -39,7 +39,7 @@ func TestAvailable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !caps.PF || !caps.PFSync || caps.Reason != "" || caps.DefaultVersion != Version1500 || len(caps.Versions) != 3 || caps.MaxInterfaces != 1 {
+	if !caps.PF || !caps.PFSync || caps.Reason != "" || caps.DefaultVersion != Version1500 || len(caps.Versions) != 3 || caps.MaxInterfaces != 1 || len(caps.Interfaces) != 1 {
 		t.Fatalf("caps = %+v", caps)
 	}
 	k.mods = modules{PF: true, OSRelDate: 1405000}
@@ -53,7 +53,7 @@ func TestAvailable(t *testing.T) {
 		t.Fatalf("no osreldate: %+v", caps)
 	}
 	k.mods = modules{OSRelDate: 1501000}
-	if _, err := c.Ensure(ctx, Config{}, EnsureOptions{Create: true}); !errors.Is(err, ErrUnsupported) {
+	if _, err := c.Ensure(ctx, Config{}, EnsureOptions{}); !errors.Is(err, ErrUnsupported) {
 		t.Fatalf("Ensure without pf: %v", err)
 	}
 }
@@ -61,24 +61,18 @@ func TestAvailable(t *testing.T) {
 func TestEnsureLifecycle(t *testing.T) {
 	c, k := setup(t)
 	// Dry run: planned, nothing written.
-	res, err := c.Ensure(ctx, full(), EnsureOptions{Create: true, DryRun: true})
+	res, err := c.Ensure(ctx, full(), EnsureOptions{DryRun: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Steps) != 3 || res.Steps[0].Op != OpCreate || res.Steps[1].Op != OpConfigure || res.Steps[2].Op != OpEnable || !res.Disruptive || res.Changed {
+	if len(res.Steps) != 2 || res.Steps[0].Op != OpConfigure || res.Steps[1].Op != OpEnable || !res.Disruptive || res.Changed || k.sets != 0 {
 		t.Fatalf("dry run: %+v", res)
 	}
-	if len(k.cfg) != 0 {
-		t.Fatal("dry run created the interface")
-	}
 	// A sync device needs AllowDisruption: it starts a bulk update.
-	if _, err := c.Ensure(ctx, full(), EnsureOptions{Create: true}); !errors.Is(err, ErrConflict) {
+	if _, err := c.Ensure(ctx, full(), EnsureOptions{}); !errors.Is(err, ErrConflict) || k.sets != 0 {
 		t.Fatalf("without AllowDisruption: %v", err)
 	}
-	if len(k.cfg) != 0 {
-		t.Fatal("refused Ensure created the interface")
-	}
-	res, err = c.Ensure(ctx, full(), EnsureOptions{Create: true, AllowDisruption: true})
+	res, err = c.Ensure(ctx, full(), EnsureOptions{AllowDisruption: true})
 	if err != nil {
 		t.Fatalf("%v\n%+v", err, res)
 	}
@@ -135,24 +129,20 @@ func TestEnsureLifecycle(t *testing.T) {
 	if err != nil || len(res.Steps) != 2 {
 		t.Fatalf("remove syncdev: %+v %v", res, err)
 	}
-	// Destroy.
-	if err := c.Destroy(ctx, "pfsync0", DestroyOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := c.Get(ctx, "pfsync0"); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("after destroy: %v", err)
+	if _, err := c.Get(ctx, "pfsync1"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("pfsync1: %v", err)
 	}
 }
 
 func TestEnsureFreshWithoutSyncDev(t *testing.T) {
 	c, _ := setup(t)
 	// No sync device before or after: not disruptive.
-	res, err := c.Ensure(ctx, Config{MaxUpdates: ptr(uint8(10)), Enabled: ptr(true)}, EnsureOptions{Create: true})
+	res, err := c.Ensure(ctx, Config{MaxUpdates: ptr(uint8(10)), Enabled: ptr(true)}, EnsureOptions{})
 	if err != nil || res.Disruptive {
 		t.Fatalf("%+v %v", res, err)
 	}
 	if _, err := c.Ensure(ctx, Config{Interface: "pfsync1"}, EnsureOptions{}); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("missing without Create: %v", err)
+		t.Fatalf("pfsync1: %v", err)
 	}
 }
 
@@ -213,7 +203,7 @@ func TestValidate(t *testing.T) {
 		t.Errorf("peer without device: %q", r.Warnings)
 	}
 	// A valid link-local peer converts its zone to the scope.
-	if _, err := c.Ensure(ctx, Config{SyncDevice: ptr("vlan100"), SyncPeer: ptr(netip.MustParseAddr("fe80::2%vlan100"))}, EnsureOptions{Create: true, AllowDisruption: true}); err != nil {
+	if _, err := c.Ensure(ctx, Config{SyncDevice: ptr("vlan100"), SyncPeer: ptr(netip.MustParseAddr("fe80::2%vlan100"))}, EnsureOptions{AllowDisruption: true}); err != nil {
 		t.Fatal(err)
 	}
 	st, _ := c.Get(ctx, "pfsync0")
@@ -231,24 +221,21 @@ func containsWarning(ws []string, sub string) bool {
 	return false
 }
 
-func TestEnsureRollsBackCreate(t *testing.T) {
+func TestEnsureFailedWrite(t *testing.T) {
 	c, k := setup(t)
 	k.setErr = syscall.EPERM
-	res, err := c.Ensure(ctx, full(), EnsureOptions{Create: true, AllowDisruption: true})
-	if !errors.Is(err, ErrPermission) || errors.Is(err, ErrPartialApply) {
+	res, err := c.Ensure(ctx, full(), EnsureOptions{AllowDisruption: true})
+	if !errors.Is(err, ErrPermission) || errors.Is(err, ErrPartialApply) || res.Changed {
 		t.Fatalf("err = %v", err)
 	}
-	if res.Steps[0].Status != StepRolledBack || res.Steps[1].Status != StepFailed || res.Steps[2].Status != StepSkipped {
+	if res.Steps[0].Status != StepFailed || res.Steps[1].Status != StepSkipped {
 		t.Fatalf("steps %+v", res.Steps)
-	}
-	if len(k.cfg) != 0 {
-		t.Fatal("created interface left behind")
 	}
 }
 
 func TestEnsurePartial(t *testing.T) {
 	c, k := setup(t)
-	if _, err := c.Ensure(ctx, Config{Enabled: ptr(true)}, EnsureOptions{Create: true}); err != nil {
+	if _, err := c.Ensure(ctx, Config{Enabled: ptr(true)}, EnsureOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	// The kernel fails after applying part of the change.
@@ -281,49 +268,6 @@ func TestEnsurePartial(t *testing.T) {
 	res, err = c.Ensure(ctx, Config{MaxUpdates: ptr(uint8(2))}, EnsureOptions{AllowDisruption: true})
 	if !errors.Is(err, ErrInvalid) || errors.Is(err, ErrPartialApply) || res.Steps[0].Status != StepFailed || res.Changed {
 		t.Fatalf("failed write: %+v %v", res, err)
-	}
-}
-
-func TestCreateDestroy(t *testing.T) {
-	c, k := setup(t)
-	if _, err := c.Create(ctx, "pfsync1"); err != nil && !errors.Is(err, ErrInvalid) {
-		t.Fatalf("pfsync1: %v", err)
-	}
-	name, err := c.Create(ctx, "")
-	if err != nil || name != "pfsync0" {
-		t.Fatalf("create: %q %v", name, err)
-	}
-	if _, err := c.Create(ctx, "pfsync0"); !errors.Is(err, ErrConflict) {
-		t.Fatalf("second create: %v", err)
-	}
-	l, err := c.List(ctx)
-	if err != nil || len(l) != 1 || l[0].Interface != "pfsync0" || l[0].Enabled || !l[0].SyncOK || l[0].MaxUpdates != 128 || !l[0].Multicast {
-		t.Fatalf("list: %+v %v", l, err)
-	}
-	if _, err := c.Ensure(ctx, Config{SyncDevice: ptr("vlan100")}, EnsureOptions{AllowDisruption: true}); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.Destroy(ctx, "pfsync0", DestroyOptions{}); !errors.Is(err, ErrConflict) {
-		t.Fatalf("destroy configured: %v", err)
-	}
-	if err := c.Destroy(ctx, "pfsync0", DestroyOptions{AllowConfigured: true}); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.Destroy(ctx, "em0", DestroyOptions{}); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("destroy em0: %v", err)
-	}
-	if err := c.Destroy(ctx, "pfsync0", DestroyOptions{}); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("destroy missing: %v", err)
-	}
-	// The kernel names the clone differently: nothing is left behind.
-	k.createName = "pfsync7"
-	if _, err := c.Create(ctx, "pfsync0"); !errors.Is(err, ErrABI) || len(k.cfg) != 0 {
-		t.Fatalf("renamed clone: %v %v", err, k.cfg)
-	}
-	k.createName = ""
-	k.createErr = syscall.EPERM
-	if _, err := c.Create(ctx, "pfsync0"); !errors.Is(err, ErrPermission) || !errors.Is(err, syscall.EPERM) {
-		t.Fatalf("EPERM: %v", err)
 	}
 }
 

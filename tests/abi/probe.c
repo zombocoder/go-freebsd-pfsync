@@ -63,7 +63,6 @@ main(void)
 	P("offsetof.ifr_cap_nv.buffer", offsetof(struct ifreq, ifr_cap_nv.buffer));
 	P("offsetof.ifr_flags", offsetof(struct ifreq, ifr_flags));
 	P("offsetof.ifr_flagshigh", offsetof(struct ifreq, ifr_flagshigh));
-	P("offsetof.ifr_data", offsetof(struct ifreq, ifr_data));
 	P("sizeof.sockaddr_in", sizeof(struct sockaddr_in));
 	P("sizeof.sockaddr_in6", sizeof(struct sockaddr_in6));
 	P("offsetof.sin6_addr", offsetof(struct sockaddr_in6, sin6_addr));
@@ -76,8 +75,6 @@ main(void)
 	P("IFR_CAP_NV_MAXBUFSIZE", IFR_CAP_NV_MAXBUFSIZE);
 	P("SIOCSETPFSYNCNV", SIOCSETPFSYNCNV);
 	P("SIOCGETPFSYNCNV", SIOCGETPFSYNCNV);
-	P("SIOCIFCREATE2", SIOCIFCREATE2);
-	P("SIOCIFDESTROY", SIOCIFDESTROY);
 	P("SIOCGIFFLAGS", SIOCGIFFLAGS);
 	P("SIOCSIFFLAGS", SIOCSIFFLAGS);
 	P("PFSYNCF_OK", PFSYNCF_OK);

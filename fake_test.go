@@ -27,8 +27,6 @@ type fakeKernel struct {
 	partialErr error // returned by set after applying maxupdates only
 	ignorePeer bool  // the kernel drops the peer (as it does on a scope error)
 	setFlagErr error
-	createErr  error
-	createName string // name the kernel reports for a created interface
 }
 
 func newFake() *fakeKernel {
@@ -40,9 +38,11 @@ func newFake() *fakeKernel {
 			{Index: 3, Name: "vlan100", Flags: net.FlagUp, MTU: 1500, Addrs: []netip.Prefix{
 				netip.MustParsePrefix("172.16.100.1/30"), netip.MustParsePrefix("fe80::1/64"), netip.MustParsePrefix("2001:db8:100::1/64")}},
 			{Index: 4, Name: "em1", Flags: 0, MTU: 1280},
+			// pfsync(4) creates pfsync0 in every VNET when it loads.
+			{Index: 9, Name: "pfsync0", MTU: 1500},
 		},
-		cfg:     map[string]abi.Config{},
-		ifflags: map[string]uint32{},
+		cfg:     map[string]abi.Config{"pfsync0": {MaxUpdates: 128, Flags: abi.FlagOK, Version: abi.Version1500}},
+		ifflags: map[string]uint32{"pfsync0": 0x8000}, // IFF_MULTICAST
 	}
 }
 
@@ -124,41 +124,6 @@ func (k *fakeKernel) bulkDone(name string) {
 	c := k.cfg[name]
 	c.Flags |= abi.FlagOK
 	k.cfg[name] = c
-}
-
-func (k *fakeKernel) create(name string) (string, error) {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	if k.createErr != nil {
-		return "", k.createErr
-	}
-	if name != "pfsync0" && name != "pfsync" {
-		return "", syscall.EINVAL
-	}
-	if _, ok := k.cfg["pfsync0"]; ok {
-		return "", syscall.EEXIST
-	}
-	got := "pfsync0"
-	if k.createName != "" {
-		got = k.createName
-	}
-	_, def := abi.SupportedVersions(k.mods.OSRelDate)
-	k.cfg[got] = abi.Config{MaxUpdates: 128, Flags: abi.FlagOK, Version: def}
-	k.ifflags[got] = 0x8000 // IFF_MULTICAST
-	k.ifs = append(k.ifs, iface{Index: 9, Name: got, MTU: 1500})
-	return got, nil
-}
-
-func (k *fakeKernel) destroy(name string) error {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	if _, ok := k.cfg[name]; !ok {
-		return syscall.ENXIO
-	}
-	delete(k.cfg, name)
-	delete(k.ifflags, name)
-	k.ifs = slices.DeleteFunc(k.ifs, func(i iface) bool { return i.Name == name })
-	return nil
 }
 
 func (k *fakeKernel) flags(name string) (uint32, error) {

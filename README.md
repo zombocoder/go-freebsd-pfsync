@@ -24,21 +24,21 @@ libnv's packed format.
   each write, applies a zeroed one when a key is missing, and silently
   drops a peer it cannot convert; the library always writes the complete
   configuration and reports whatever the read-back shows was not applied.
-- **Compensates its own work only.** An interface `Ensure` created is
-  destroyed if a later step fails; an interface it did not create is never
-  destroyed implicitly.
+- **No create or destroy.** pfsync(4) creates `pfsync0` in every VNET
+  when it loads and refuses to destroy it or create another unit; the
+  library configures that interface and nothing else.
 - **Never touches pf.** No rule, state, table or pf enable/disable.
 
 > **Status:** milestone 1 of the [plan](FEATURES.md): configuration,
-> clone, CLI, ABI evidence. Statistics, readiness, events and two-node
+> CLI, ABI evidence. Statistics, readiness, events and two-node
 > tests are milestone 2.
 
 ## Requirements
 
 - FreeBSD 14.5 or 15.1 (amd64, arm64) with pf(4) and pfsync(4) loaded
   (`kldload pfsync`, or `pfsync_load="YES"`). The library never loads them.
-- Reading works for any user; changes need root (`PRIV_NETINET_PF`,
-  and `PRIV_NET_IFCREATE` to create the interface).
+- Reading works for any user; changes need root (`PRIV_NETINET_PF`, and
+  `PRIV_NET_SETIFFLAGS` to bring the interface up or down).
 - Go 1.25 or later.
 
 ## Quick start
@@ -57,7 +57,7 @@ res, err := c.Ensure(ctx, pfsync.Config{
 	SyncDevice: &dev,
 	SyncPeer:   &peer, // or &pfsync.MulticastGroup
 	Enabled:    &up,
-}, pfsync.EnsureOptions{Create: true, AllowDisruption: true})
+}, pfsync.EnsureOptions{AllowDisruption: true})
 ```
 
 Run it with `DryRun: true` first: `Result.Steps` lists the changes and
@@ -68,11 +68,11 @@ Run it with `DryRun: true` first: `Result.Steps` lists the changes and
 ```sh
 pfsyncctl probe
 pfsyncctl status pfsync0
-pfsyncctl configure --sync-device vlan100 --sync-peer 172.16.100.2 --up --create        # plan
-pfsyncctl configure --sync-device vlan100 --sync-peer 172.16.100.2 --up --create \
+pfsyncctl configure --sync-device vlan100 --sync-peer 172.16.100.2 --up        # plan
+pfsyncctl configure --sync-device vlan100 --sync-peer 172.16.100.2 --up \
     --allow-disruption --apply
 pfsyncctl validate --sync-device vlan100 --sync-peer fe80::2%vlan100
-pfsyncctl destroy pfsync0 --apply
+pfsyncctl configure --no-sync-device --down --allow-disruption --apply        # stop
 ```
 
 Every change is planned and printed unless `--apply` is given. Exit
@@ -80,7 +80,10 @@ codes: 0 success, 1 error, 2 usage, 3 partially applied or indeterminate.
 
 ## What the kernel allows
 
-- One pfsync interface per VNET, `pfsync0`; the kernel refuses other units.
+- One pfsync interface per VNET, `pfsync0`, created by the kernel (down,
+  no sync device, maxupd 128) when pfsync(4) loads; it cannot be
+  destroyed (`if_clone_simple` with one required unit) and no other unit
+  can be created.
 - Message versions: 1301 and 1400 on 14.x (default 1400), plus 1500 on
   15.x (default 1500). Peers must use the same version; the library never
   changes it unless asked.

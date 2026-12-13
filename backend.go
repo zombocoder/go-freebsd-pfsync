@@ -16,8 +16,6 @@ type backend interface {
 	get(ifname string) (abi.Config, error)
 	// set replaces the configuration (SIOCSETPFSYNCNV).
 	set(ifname string, c abi.Config) error
-	create(ifname string) (string, error)
-	destroy(ifname string) error
 	// flags and setFlags read and write IFF_* (all 32 bits).
 	flags(ifname string) (uint32, error)
 	setFlags(ifname string, f uint32) error

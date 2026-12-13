@@ -14,6 +14,7 @@ default. `PFSYNC_ACT_MAX`, and so the size of `net.pfsync.stats`, differs
 - Releases before 14.0 are not supported.
 - 64-bit platforms only (amd64, arm64): the ioctl structure is built for
   a 32-byte `struct ifreq` with 8-byte pointers.
-- Scope: the calling process's VNET; each VNET has its own `pfsync0`.
+- Scope: the calling process's VNET; each VNET has its own `pfsync0`,
+  created by the kernel and not destroyable.
 - The legacy `SIOCSETPFSYNC`/`SIOCGETPFSYNC` (IPv4 only, no version) are
   not used.

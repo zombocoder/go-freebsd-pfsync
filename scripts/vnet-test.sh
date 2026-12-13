@@ -1,9 +1,10 @@
 #!/bin/sh
 # Runs the live tests in a disposable VNET jail, then removes it: the
 # jail holds one end of a new epair(4) as sync device and its own
-# pfsync0. Nothing outside the jail is configured. pf(4) and pfsync(4)
-# are loaded if needed and unloaded again if this script loaded them;
-# a pf that is already loaded (and its rules and states) is not touched.
+# pfsync0 (which pfsync(4) creates in every VNET). Nothing outside the
+# jail is configured. pf(4) and pfsync(4) are loaded if needed and
+# unloaded again if this script loaded them; a pf that is already loaded
+# (and its rules and states) is not touched.
 #
 # usage (as root): [PFSYNC_TEST_BIN=pfsync.test] scripts/vnet-test.sh [evidence-dir]
 set -eu
@@ -62,11 +63,10 @@ jexec $j env $vars PFSYNC_EVIDENCE_DIR="$work" \
 	"$work/pfsync.test" -test.run '^TestNative' -test.v -test.count=1
 
 # Unprivileged: reads work, writes are refused.
-jexec $j ifconfig pfsync0 create
 jexec $j ifconfig pfsync0 syncdev "$ep"
 jexec -U nobody $j env PFSYNC_UNPRIV=1 \
 	"$work/pfsync.test" -test.run '^TestNativeUnprivileged$' -test.v -test.count=1
-jexec $j ifconfig pfsync0 destroy
+jexec $j ifconfig pfsync0 -syncdev
 
 if [ -n "$evidence" ]; then
 	mkdir -p "$evidence"

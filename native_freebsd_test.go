@@ -10,7 +10,6 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -122,27 +121,46 @@ func TestNativeLifecycle(t *testing.T) {
 	if err != nil || caps.Reason != "" {
 		t.Fatalf("not available: %+v %v", caps, err)
 	}
-	if len(caps.Interfaces) != 0 {
-		t.Fatalf("the jail already has %v", caps.Interfaces)
+	// pfsync(4) creates pfsync0 in every VNET, with the defaults of
+	// pfsync_clone_create, and refuses to destroy it or create another.
+	if len(caps.Interfaces) != 1 || caps.Interfaces[0] != DefaultInterface {
+		t.Fatalf("interfaces in a new VNET: %v", caps.Interfaces)
 	}
-	ev := map[string]any{"capabilities": caps}
+	initial, err := c.Get(ctx, DefaultInterface)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if initial.SyncDevice != "" || initial.Enabled || initial.MaxUpdates != 128 || initial.Defer || initial.Version != caps.DefaultVersion || !initial.SyncOK || initial.SyncPeer.IsValid() {
+		t.Fatalf("initial state %+v", initial)
+	}
+	checkOracle(t, initial)
+	ev := map[string]any{"capabilities": caps, "initial": initial}
+	for _, args := range [][]string{{DefaultInterface, "destroy"}, {DefaultInterface, "create"}, {"pfsync1", "create"}} {
+		out, err := exec.Command("ifconfig", args...).CombinedOutput()
+		if err == nil {
+			t.Fatalf("ifconfig %v succeeded", args)
+		}
+		ev["ifconfig "+strings.Join(args, " ")] = strings.TrimSpace(string(out))
+	}
 	defer func() {
-		c.Destroy(context.Background(), DefaultInterface, DestroyOptions{AllowConfigured: true})
+		// Back to the defaults.
+		c.Ensure(context.Background(), Config{SyncDevice: ptr(""), SyncPeer: ptr(MulticastGroup), MaxUpdates: ptr(uint8(128)),
+			Defer: ptr(false), Version: &caps.DefaultVersion, Enabled: ptr(false)}, EnsureOptions{AllowDisruption: true})
 	}()
 
-	// Create and configure in one Ensure; dry run first.
+	// Dry run first.
 	cfg := Config{SyncDevice: &dev, SyncPeer: &peer4, MaxUpdates: ptr(uint8(64)), Defer: ptr(true), Enabled: ptr(true)}
-	res, err := c.Ensure(ctx, cfg, EnsureOptions{Create: true, DryRun: true})
-	if err != nil || len(res.Steps) != 3 || !res.Disruptive {
+	res, err := c.Ensure(ctx, cfg, EnsureOptions{DryRun: true})
+	if err != nil || len(res.Steps) != 2 || !res.Disruptive {
 		t.Fatalf("dry run: %+v %v", res, err)
 	}
-	if _, err := c.Get(ctx, DefaultInterface); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("dry run created the interface: %v", err)
+	if st, _ := c.Get(ctx, DefaultInterface); st.SyncDevice != "" {
+		t.Fatalf("dry run wrote: %+v", st)
 	}
-	if _, err := c.Ensure(ctx, cfg, EnsureOptions{Create: true}); !errors.Is(err, ErrConflict) {
+	if _, err := c.Ensure(ctx, cfg, EnsureOptions{}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("without AllowDisruption: %v", err)
 	}
-	res, err = c.Ensure(ctx, cfg, EnsureOptions{Create: true, AllowDisruption: true})
+	res, err = c.Ensure(ctx, cfg, EnsureOptions{AllowDisruption: true})
 	if err != nil {
 		t.Fatalf("ensure: %v\n%+v", err, res)
 	}
@@ -216,12 +234,8 @@ func TestNativeLifecycle(t *testing.T) {
 			t.Errorf("%s accepted", name)
 		}
 	}
-	// The kernel's own refusal of a second unit.
-	if _, err := c.Create(ctx, "pfsync1"); !errors.Is(err, ErrInvalid) || !errors.Is(err, syscall.EINVAL) {
+	if _, err := c.Get(ctx, "pfsync1"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("pfsync1: %v", err)
-	}
-	if _, err := c.Create(ctx, DefaultInterface); !errors.Is(err, ErrConflict) {
-		t.Errorf("second pfsync0: %v", err)
 	}
 
 	// Down needs AllowDisruption while configured; up again.
@@ -237,11 +251,7 @@ func TestNativeLifecycle(t *testing.T) {
 		t.Fatal("still up")
 	}
 
-	// Remove the sync device; destroy needs AllowConfigured only while
-	// one is set.
-	if err := c.Destroy(ctx, DefaultInterface, DestroyOptions{}); !errors.Is(err, ErrConflict) {
-		t.Fatalf("destroy configured: %v", err)
-	}
+	// Remove the sync device.
 	if _, err := c.Ensure(ctx, Config{SyncDevice: ptr("")}, EnsureOptions{AllowDisruption: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -250,12 +260,6 @@ func TestNativeLifecycle(t *testing.T) {
 		t.Fatalf("syncdev kept: %+v", st)
 	}
 	checkOracle(t, st)
-	if err := c.Destroy(ctx, DefaultInterface, DestroyOptions{}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := c.Get(ctx, DefaultInterface); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("after destroy: %v", err)
-	}
 	ev["result"] = "pass"
 	writeEvidence(t, "live.json", ev)
 }
@@ -280,9 +284,8 @@ func linkLocal(t *testing.T, dev string) netip.Addr {
 	return netip.Addr{}
 }
 
-// TestNativeUnprivileged runs as an unprivileged user against an
-// existing interface (PFSYNC_UNPRIV=1): reads work, writes fail with
-// ErrPermission.
+// TestNativeUnprivileged runs as an unprivileged user
+// (PFSYNC_UNPRIV=1): reads work, writes fail with ErrPermission.
 func TestNativeUnprivileged(t *testing.T) {
 	if os.Getenv("PFSYNC_UNPRIV") != "1" {
 		t.Skip("set PFSYNC_UNPRIV=1 as an unprivileged user with pfsync0 present")
@@ -303,7 +306,7 @@ func TestNativeUnprivileged(t *testing.T) {
 	if !errors.Is(err, ErrPermission) || errors.Is(err, ErrPartialApply) {
 		t.Fatalf("write: %v", err)
 	}
-	if err := c.Destroy(ctx, DefaultInterface, DestroyOptions{AllowConfigured: true}); !errors.Is(err, ErrPermission) {
-		t.Fatalf("destroy: %v", err)
+	if _, err := c.Ensure(ctx, Config{Enabled: ptr(true)}, EnsureOptions{AllowDisruption: true}); !errors.Is(err, ErrPermission) {
+		t.Fatalf("up: %v", err)
 	}
 }

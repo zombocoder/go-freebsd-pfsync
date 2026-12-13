@@ -18,8 +18,6 @@ import (
 const (
 	SIOCSETPFSYNCNV = 0x802069f9 // _IOW('i', 249, struct ifreq)
 	SIOCGETPFSYNCNV = 0xc02069fa // _IOWR('i', 250, struct ifreq)
-	SIOCIFCREATE2   = 0xc020697c // _IOWR('i', 124, struct ifreq)
-	SIOCIFDESTROY   = 0x80206979 // _IOW('i', 121, struct ifreq)
 	SIOCGIFFLAGS    = 0xc0206911 // _IOWR('i', 17, struct ifreq)
 	SIOCSIFFLAGS    = 0x80206910 // _IOW('i', 16, struct ifreq)
 
@@ -45,16 +43,8 @@ type ifreqFlags struct {
 	_     [32 - ifnamsiz - 4]byte
 }
 
-// ifreqData is struct ifreq with ifr_data (SIOCIFCREATE2's parameters).
-type ifreqData struct {
-	Name [ifnamsiz]byte
-	Data unsafe.Pointer
-	_    [32 - ifnamsiz - unsafe.Sizeof(uintptr(0))]byte
-}
-
 var _ = [1]struct{}{}[unsafe.Sizeof(ifreqNV{})-32]
 var _ = [1]struct{}{}[unsafe.Sizeof(ifreqFlags{})-32]
-var _ = [1]struct{}{}[unsafe.Sizeof(ifreqData{})-32]
 
 // Conn is a datagram socket the interface ioctls are issued on.
 type Conn struct {
@@ -152,28 +142,6 @@ func (c *Conn) SetNV(ifname string, packed []byte) error {
 	return err
 }
 
-// Create creates a cloned interface and returns the name the kernel
-// gave it.
-func (c *Conn) Create(ifname string) (string, error) {
-	var r ifreqData
-	if err := name(&r.Name, ifname); err != nil {
-		return "", err
-	}
-	if err := c.ioctl(SIOCIFCREATE2, unsafe.Pointer(&r)); err != nil {
-		return "", err
-	}
-	return cstr(r.Name[:]), nil
-}
-
-// Destroy destroys a cloned interface.
-func (c *Conn) Destroy(ifname string) error {
-	var r ifreqData
-	if err := name(&r.Name, ifname); err != nil {
-		return err
-	}
-	return c.ioctl(SIOCIFDESTROY, unsafe.Pointer(&r))
-}
-
 // Flags returns the interface flags (IFF_*).
 func (c *Conn) Flags(ifname string) (uint32, error) {
 	var r ifreqFlags
@@ -195,13 +163,4 @@ func (c *Conn) SetFlags(ifname string, flags uint32) error {
 	}
 	r.Flags, r.High = uint16(flags), uint16(flags>>16)
 	return c.ioctl(SIOCSIFFLAGS, unsafe.Pointer(&r))
-}
-
-func cstr(b []byte) string {
-	for i, c := range b {
-		if c == 0 {
-			return string(b[:i])
-		}
-	}
-	return string(b)
 }

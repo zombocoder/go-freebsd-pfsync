@@ -7,8 +7,10 @@ import (
 	"github.com/zombocoder/go-freebsd-pfsync/internal/abi"
 )
 
-// DefaultInterface is the pfsync interface's name. The kernel allows one
-// per VNET and refuses any other unit.
+// DefaultInterface is the pfsync interface's name. pfsync(4) creates it
+// in every VNET when it is loaded (if_clone_simple with one required
+// unit); it can be neither created nor destroyed, and no other unit is
+// accepted.
 const DefaultInterface = "pfsync0"
 
 // Version is a pfsync message version (ifconfig's "version"). Peers
@@ -35,7 +37,8 @@ type Capabilities struct {
 	PFSync bool `json:"pfsync"` // pfsync(4) is loaded
 	// Interfaces lists the existing pfsync interfaces.
 	Interfaces []string `json:"interfaces"`
-	// MaxInterfaces is how many pfsync interfaces a VNET can have (1).
+	// MaxInterfaces is how many pfsync interfaces a VNET can have (1,
+	// created by the kernel).
 	MaxInterfaces int `json:"max_interfaces"`
 	// Versions are the message versions this release accepts, and
 	// DefaultVersion the one a new interface uses.
@@ -103,8 +106,6 @@ type Config struct {
 type EnsureOptions struct {
 	// DryRun reads, validates and plans, and writes nothing.
 	DryRun bool
-	// Create creates the interface when it does not exist.
-	Create bool
 	// AllowDisruption permits changes that interrupt replication: any
 	// configuration write while a sync device is or will be set (the
 	// kernel then requests a full state table from the peer and demotes
@@ -112,19 +113,11 @@ type EnsureOptions struct {
 	AllowDisruption bool
 }
 
-// DestroyOptions control Destroy.
-type DestroyOptions struct {
-	// AllowConfigured permits destroying an interface with a sync
-	// device, which stops replication.
-	AllowConfigured bool
-}
-
 // StepOp is one kind of change.
 type StepOp string
 
 // Change kinds.
 const (
-	OpCreate    StepOp = "create-interface"
 	OpConfigure StepOp = "configure"
 	OpEnable    StepOp = "enable"
 	OpDisable   StepOp = "disable"
@@ -135,15 +128,13 @@ type StepStatus string
 
 // Change outcomes.
 const (
-	StepPlanned        StepStatus = "planned"         // dry run: would be done
-	StepApplied        StepStatus = "applied"         // done and read back
-	StepFailed         StepStatus = "failed"          // not done; nothing changed
-	StepSkipped        StepStatus = "skipped"         // not attempted after an earlier failure
-	StepRolledBack     StepStatus = "rolled-back"     // done, then undone after a later failure
-	StepRollbackFailed StepStatus = "rollback-failed" // done; undoing failed
-	StepNotRolledBack  StepStatus = "not-rolled-back" // done; left in place (see Recovery)
-	StepPartial        StepStatus = "partial"         // the kernel applied part of it (see Changes and Recovery)
-	StepIndeterminate  StepStatus = "indeterminate"   // the outcome is unknown: read the state
+	StepPlanned       StepStatus = "planned"         // dry run: would be done
+	StepApplied       StepStatus = "applied"         // done and read back
+	StepFailed        StepStatus = "failed"          // not done; nothing changed
+	StepSkipped       StepStatus = "skipped"         // not attempted after an earlier failure
+	StepNotRolledBack StepStatus = "not-rolled-back" // done; left in place after a later failure (see Recovery)
+	StepPartial       StepStatus = "partial"         // the kernel applied part of it (see Changes and Recovery)
+	StepIndeterminate StepStatus = "indeterminate"   // the outcome is unknown: read the state
 )
 
 // Step is one change and its outcome.

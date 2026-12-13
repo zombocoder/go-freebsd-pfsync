@@ -10,16 +10,9 @@ import (
 	"github.com/zombocoder/go-freebsd-pfsync/internal/abi"
 )
 
-// Defaults of a new interface (pfsync_clone_create).
-const (
-	defaultMaxUpdates = 128
-	defaultMTU        = 1500 // ETHERMTU
-)
-
 // plan is a validated configuration and what it takes to reach it.
 type plan struct {
 	name     string
-	exists   bool
 	mtu      int // the pfsync interface's MTU
 	cur      abi.Config
 	curUp    bool
@@ -53,14 +46,13 @@ func (c *Client) Validate(ctx context.Context, cfg Config) (Report, error) {
 		return Report{}, err
 	}
 	defer done()
-	p, err := c.plan(ctx, cfg, true)
+	p, err := c.plan(ctx, cfg)
 	r := Report{Interface: p.name, Warnings: p.warnings}
 	return r, opErr("validate", p.name, err)
 }
 
-// plan reads the system and validates cfg against it. With create, a
-// missing interface is planned with the kernel's defaults.
-func (c *Client) plan(ctx context.Context, cfg Config, create bool) (plan, error) {
+// plan reads the system and validates cfg against it.
+func (c *Client) plan(ctx context.Context, cfg Config) (plan, error) {
 	p := plan{name: cfg.Interface}
 	if p.name == "" {
 		p.name = DefaultInterface
@@ -77,24 +69,18 @@ func (c *Client) plan(ctx context.Context, cfg Config, create bool) (plan, error
 		return p, err
 	}
 	self, exists := findIface(ifs, p.name)
-	p.exists = exists
-	p.mtu = defaultMTU
-	switch {
-	case exists:
-		p.mtu = self.MTU
-		if p.cur, err = c.b.get(p.name); err != nil {
-			return p, err
-		}
-		f, err := c.b.flags(p.name)
-		if err != nil {
-			return p, err
-		}
-		p.curUp = f&iffUp != 0
-	case create:
-		p.cur = abi.Config{MaxUpdates: defaultMaxUpdates, Flags: abi.FlagOK, Version: uint32(caps.DefaultVersion)}
-	default:
-		return p, fmt.Errorf("%w: %s does not exist", ErrNotFound, p.name)
+	if !exists {
+		return p, fmt.Errorf("%w: %s does not exist (pfsync(4) creates %s in each VNET; no other unit exists)", ErrNotFound, p.name, DefaultInterface)
 	}
+	p.mtu = self.MTU
+	if p.cur, err = c.b.get(p.name); err != nil {
+		return p, err
+	}
+	f, err := c.b.flags(p.name)
+	if err != nil {
+		return p, err
+	}
+	p.curUp = f&iffUp != 0
 	p.want, p.wantUp = p.cur, p.curUp
 
 	var problems []error

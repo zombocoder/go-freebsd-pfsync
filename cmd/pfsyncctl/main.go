@@ -3,15 +3,15 @@
 //	pfsyncctl probe [--json]
 //	pfsyncctl list [--json]
 //	pfsyncctl status [IFACE] [--json]
-//	pfsyncctl create [--interface pfsync0] [--apply]
-//	pfsyncctl configure [--interface pfsync0] [settings] [--create] [--allow-disruption] [--apply] [--json]
+//	pfsyncctl configure [--interface pfsync0] [settings] [--allow-disruption] [--apply] [--json]
 //	pfsyncctl validate [--interface pfsync0] [settings] [--json]
-//	pfsyncctl destroy IFACE [--allow-configured] [--apply]
 //
 // settings: --sync-device IF | --no-sync-device, --sync-peer ADDR |
 // --multicast[=6], --maxupd N, --defer on|off, --version N, --up | --down.
 //
-// Changes are planned and shown unless --apply is given. pfsyncctl never
+// pfsync(4) creates pfsync0 in every VNET; it cannot be created or
+// destroyed. Changes are planned and shown unless --apply is given.
+// pfsyncctl never
 // changes pf(4) itself: it does not enable or disable pf, load rules or
 // flush states.
 package main
@@ -38,10 +38,8 @@ const usage = `usage:
   pfsyncctl probe [--json]
   pfsyncctl list [--json]
   pfsyncctl status [IFACE] [--json]
-  pfsyncctl create [--interface pfsync0] [--apply]
-  pfsyncctl configure [--interface pfsync0] [settings] [--create] [--allow-disruption] [--apply] [--json]
+  pfsyncctl configure [--interface pfsync0] [settings] [--allow-disruption] [--apply] [--json]
   pfsyncctl validate [--interface pfsync0] [settings] [--json]
-  pfsyncctl destroy IFACE [--allow-configured] [--apply]
 
 settings:
   --sync-device IF | --no-sync-device
@@ -150,23 +148,15 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	asJSON := fs.Bool("json", false, "print JSON")
 	timeout := fs.Duration("timeout", 10*time.Second, "time limit")
 	var set settings
-	var apply, create, allowDisruption, allowConfigured *bool
-	var iface *string
+	var apply, allowDisruption *bool
 	switch cmd {
 	case "configure", "validate":
 		set.register(fs)
 		if cmd == "configure" {
 			apply = fs.Bool("apply", false, "make the changes (default: show the plan)")
 			fs.Bool("dry-run", false, "show the plan (the default)")
-			create = fs.Bool("create", false, "create the interface when it does not exist")
 			allowDisruption = fs.Bool("allow-disruption", false, "permit changes that interrupt replication")
 		}
-	case "create":
-		iface = fs.String("interface", pfsync.DefaultInterface, "pfsync interface")
-		apply = fs.Bool("apply", false, "create it (default: show what would be done)")
-	case "destroy":
-		apply = fs.Bool("apply", false, "destroy it (default: show what would be done)")
-		allowConfigured = fs.Bool("allow-configured", false, "permit destroying an interface with a sync device")
 	case "probe", "list", "status":
 	case "-h", "--help", "help":
 		fmt.Fprint(stdout, usage)
@@ -258,40 +248,6 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			return fail(stderr, err)
 		}
 		return out(s, func() { printStatus(stdout, s) })
-	case "create":
-		if len(pos) != 0 {
-			return badUsage(stderr)
-		}
-		if !*apply {
-			fmt.Fprintf(stdout, "would create %s\ndry run: pass --apply to create it\n", *iface)
-			return 0
-		}
-		name, err := c.Create(ctx, *iface)
-		if err != nil {
-			return fail(stderr, err)
-		}
-		fmt.Fprintln(stdout, "created", name)
-		return 0
-	case "destroy":
-		if len(pos) != 1 {
-			return badUsage(stderr)
-		}
-		s, err := c.Get(ctx, pos[0])
-		if err != nil {
-			return fail(stderr, err)
-		}
-		if s.SyncDevice != "" {
-			fmt.Fprintf(stderr, "warning: %s replicates over %s; destroying it stops replication\n", s.Interface, s.SyncDevice)
-		}
-		if !*apply {
-			fmt.Fprintf(stdout, "would destroy %s\ndry run: pass --apply to destroy it\n", s.Interface)
-			return 0
-		}
-		if err := c.Destroy(ctx, s.Interface, pfsync.DestroyOptions{AllowConfigured: *allowConfigured}); err != nil {
-			return fail(stderr, err)
-		}
-		fmt.Fprintln(stdout, "destroyed", s.Interface)
-		return 0
 	case "validate":
 		if len(pos) != 0 {
 			return badUsage(stderr)
@@ -314,7 +270,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			return badUsage(stderr)
 		}
 		res, err := c.Ensure(ctx, set.cfg, pfsync.EnsureOptions{
-			DryRun: !*apply, Create: *create, AllowDisruption: *allowDisruption,
+			DryRun: !*apply, AllowDisruption: *allowDisruption,
 		})
 		return result(stdout, stderr, *asJSON, res, err)
 	}

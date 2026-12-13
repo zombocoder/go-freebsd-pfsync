@@ -73,9 +73,7 @@ func (b *nativeBackend) set(ifname string, c abi.Config) error {
 	return b.conn.SetNV(ifname, packed)
 }
 
-func (b *nativeBackend) create(ifname string) (string, error) { return b.conn.Create(ifname) }
-func (b *nativeBackend) destroy(ifname string) error          { return b.conn.Destroy(ifname) }
-func (b *nativeBackend) flags(ifname string) (uint32, error)  { return b.conn.Flags(ifname) }
+func (b *nativeBackend) flags(ifname string) (uint32, error) { return b.conn.Flags(ifname) }
 func (b *nativeBackend) setFlags(ifname string, f uint32) error {
 	return b.conn.SetFlags(ifname, f)
 }

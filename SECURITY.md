@@ -17,7 +17,7 @@ Please include what you can of the following:
 - the FreeBSD version (`freebsd-version -ku`) and the architecture;
 - a minimal program or the steps that reproduce the problem;
 - the expected impact, for example a change made without being asked
-  for (a pf rule, state or enablement, an interface destroyed, a bulk
+  for (a pf rule, state or enablement, a bulk
   update started without `AllowDisruption`), or a kernel reply that
   crashes or exhausts the decoder.
 

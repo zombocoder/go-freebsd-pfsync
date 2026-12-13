@@ -13,7 +13,7 @@ Thanks for your interest in improving go-freebsd-pfsync.
   configuration on each write and reads `version` without checking that
   it exists; `abi.Encode` always sends every key.
 - **Change only what was asked.** No pf rules, states or enablement; no
-  implicit destruction of an interface the caller did not create.
+  interface destruction.
 - **Bounded parsing.** Every length read from the kernel is checked
   before use; decoders are fuzzed.
 - **No cgo, no shell, no `os/exec`** in library code (`TestNoExecNoCgo`);

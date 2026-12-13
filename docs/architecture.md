@@ -3,13 +3,13 @@
 ```
 pfsync (public API: Client, Config, Status, Ensure, ...)
   ├── validate.go   read the system, merge, validate, plan
-  ├── ensure.go     write once, read back, compensate
+  ├── ensure.go     write once, read back, report
   ├── backend       interface: the kernel as the client sees it
   │     ├── native_freebsd.go   ioctls + sysctl presence probes
   │     └── fake (tests)        pfsync(4) semantics in memory
 internal/nvlist   libnv's packed format, pure Go
 internal/abi      pfsync's nvlist keys <-> Go; peers as sockaddrs
-internal/native   SIOC*PFSYNCNV, SIOCIFCREATE2/DESTROY, SIOC[GS]IFFLAGS
+internal/native   SIOC*PFSYNCNV, SIOC[GS]IFFLAGS
 ```
 
 ## The kernel interface
@@ -45,7 +45,11 @@ Kernel behaviour the design follows (`pfsync_nvstatus_to_kstatus`,
 - The multicast group is selected by sending the unspecified address
   (or no peer with a sync device); the library maps `MulticastGroup` and
   `MulticastGroup6` to it.
-- One interface per VNET: `pfsync_clone_create` refuses unit != 0.
+- One interface per VNET, made by the kernel: `vnet_pfsync_init` calls
+  `if_clone_simple(..., minifs = 1)`, which creates `pfsync0` when the
+  VNET (or the module) starts and refuses to destroy a unit below
+  `minifs` (`EINVAL`); `pfsync_clone_create` refuses unit != 0. The
+  library has no create or destroy.
 - `IFF_UP` turns processing on and off (`pfsync_pointers_init`).
 
 ## The nvlist codec
@@ -63,13 +67,11 @@ markers in the wrong place, and bounds nesting (32) and pair count
 
 1. Probe: pf and pfsync loaded (`net.pf`, `net.pfsync`), versions from
    `kern.osreldate`.
-2. Read the interface (or the kernel's defaults when it will be created),
-   merge the set fields, validate, diff.
+2. Read the interface, merge the set fields, validate, diff.
 3. Refuse a disruptive plan without `AllowDisruption`.
-4. Create (if needed) → configure (one write, read back) → up/down.
-5. On failure: destroy an interface this call created; leave a written
-   configuration (restoring it would start another bulk update) and say
-   how to recover.
+4. Configure (one write, read back) → up/down.
+5. On failure: leave a written configuration (restoring it would start
+   another bulk update) and say how to recover.
 
 Changes through one Client are serialized; other writers (ifconfig, rc
 scripts) can change the interface at any time, and the read-back reports

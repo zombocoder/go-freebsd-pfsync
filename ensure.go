@@ -7,10 +7,10 @@ import (
 	"strings"
 )
 
-// Ensure brings a pfsync interface to cfg: it creates it when missing
-// (with opts.Create), writes the configuration once when it differs,
-// reads it back, and brings the interface up or down. Fields cfg leaves
-// nil are kept. Nothing is written when nothing differs.
+// Ensure brings a pfsync interface to cfg: it writes the configuration
+// once when it differs, reads it back, and brings the interface up or
+// down. Fields cfg leaves nil are kept. Nothing is written when nothing
+// differs.
 //
 // A configuration write while a sync device is or will be set makes the
 // kernel request a full state table from the peer and, until it arrives
@@ -20,9 +20,9 @@ import (
 // interface, need opts.AllowDisruption; Result.Disruptive says whether a
 // plan is one.
 //
-// On failure, an interface Ensure created is destroyed; a configuration
-// already written is left in place (writing the old one back would
-// start another bulk update) and its step says how to recover.
+// If bringing the interface up or down fails after the configuration was
+// written, the configuration is left in place (writing the old one back
+// would start another bulk update) and its step says so.
 func (c *Client) Ensure(ctx context.Context, cfg Config, opts EnsureOptions) (Result, error) {
 	done, err := c.use()
 	if err != nil {
@@ -31,13 +31,10 @@ func (c *Client) Ensure(ctx context.Context, cfg Config, opts EnsureOptions) (Re
 	defer done()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	p, err := c.plan(ctx, cfg, opts.Create)
+	p, err := c.plan(ctx, cfg)
 	res := Result{Interface: p.name, DryRun: opts.DryRun, Steps: []Step{}, Warnings: p.warnings}
 	if err != nil {
 		return res, opErr("ensure", p.name, err)
-	}
-	if !p.exists {
-		res.Steps = append(res.Steps, Step{Op: OpCreate, Status: StepPlanned})
 	}
 	if p.configure() {
 		res.Steps = append(res.Steps, Step{Op: OpConfigure, Changes: p.changes, Status: StepPlanned})
@@ -55,121 +52,58 @@ func (c *Client) Ensure(ctx context.Context, cfg Config, opts EnsureOptions) (Re
 	if res.Disruptive && !opts.AllowDisruption {
 		return res, opErr("ensure", p.name, fmt.Errorf("%w: the change interrupts replication (a bulk update, which demotes CARP until it ends, or stopping pfsync); it needs AllowDisruption", ErrConflict))
 	}
-	return c.run(ctx, &res, &p)
-}
-
-func (c *Client) run(ctx context.Context, res *Result, p *plan) (Result, error) {
 	var failure error
-	created := false
-	fail := func(i int, st StepStatus, err error) {
-		res.Steps[i].Status = st
-		res.Steps[i].Error = err.Error()
+	for i := range res.Steps {
+		s := &res.Steps[i]
+		if err := ctx.Err(); err != nil {
+			failure = err
+			for j := i; j < len(res.Steps); j++ {
+				res.Steps[j].Status = StepSkipped
+			}
+			break
+		}
+		var err error
+		switch s.Op {
+		case OpConfigure:
+			s.Status, err = c.configure(&p)
+			if s.Status == StepPartial {
+				s.Recovery = "the kernel applied part of the configuration; read it with Get and run Ensure again"
+			}
+			res.Changed = res.Changed || s.Status != StepFailed
+		case OpEnable, OpDisable:
+			s.Status = StepApplied
+			if err = c.setUp(p.name, s.Op == OpEnable); err == nil {
+				res.Changed = true
+			} else if errors.Is(err, ErrIndeterminate) {
+				s.Status = StepIndeterminate
+				res.Changed = true
+			} else {
+				s.Status = StepFailed
+			}
+		}
+		if err == nil {
+			continue
+		}
+		s.Error = err.Error()
 		failure = err
 		for j := i + 1; j < len(res.Steps); j++ {
 			res.Steps[j].Status = StepSkipped
 		}
-	}
-	for i := range res.Steps {
-		if err := ctx.Err(); err != nil {
-			fail(i, StepSkipped, err)
-			break
+		for j := 0; j < i; j++ {
+			if res.Steps[j].Status == StepApplied {
+				res.Steps[j].Status = StepNotRolledBack
+				res.Steps[j].Recovery = "the configuration stays written: restoring it would start another bulk update"
+			}
 		}
-		s := &res.Steps[i]
-		switch s.Op {
-		case OpCreate:
-			got, err := c.b.create(p.name)
-			if err != nil {
-				fail(i, StepFailed, err)
-				break
-			}
-			res.Changed = true
-			if got != p.name {
-				derr := c.b.destroy(got)
-				st := StepRolledBack
-				if derr != nil {
-					st = StepRollbackFailed
-				}
-				fail(i, st, errors.Join(fmt.Errorf("%w: the kernel created %q", ErrABI, got), derr))
-				break
-			}
-			created = true
-			s.Status = StepApplied
-		case OpConfigure:
-			st, err := c.configure(p)
-			s.Status = st
-			if st != StepApplied {
-				res.Changed = res.Changed || st == StepPartial || st == StepIndeterminate
-				if st == StepPartial {
-					s.Recovery = "the kernel applied part of the configuration; read it with Get and run Ensure again"
-				}
-				fail(i, st, err)
-				break
-			}
-			res.Changed = true
-		case OpEnable, OpDisable:
-			if err := c.setUp(p.name, s.Op == OpEnable); err != nil {
-				fail(i, StepFailed, err)
-				break
-			}
-			res.Changed = true
-			s.Status = StepApplied
-		}
-		if failure != nil {
-			break
-		}
+		break
 	}
 	if failure == nil {
-		return *res, nil
+		return res, nil
 	}
-	// Compensate: destroy what this call created; leave a written
-	// configuration in place.
-	for i := range res.Steps {
-		s := &res.Steps[i]
-		if s.Op == OpConfigure && s.Status == StepApplied {
-			s.Status = StepNotRolledBack
-			if !created {
-				s.Recovery = "the configuration stays written: restoring it would start another bulk update"
-			}
-		}
+	if res.Changed {
+		failure = errors.Join(ErrPartialApply, failure)
 	}
-	if created {
-		for i := range res.Steps {
-			s := &res.Steps[i]
-			if s.Op != OpCreate {
-				continue
-			}
-			if err := c.b.destroy(p.name); err != nil {
-				s.Status = StepRollbackFailed
-				s.Error = err.Error()
-				s.Recovery = fmt.Sprintf("destroy %s by hand (ifconfig %s destroy)", p.name, p.name)
-			} else {
-				// Everything done since went with the interface.
-				for j := range res.Steps {
-					switch res.Steps[j].Status {
-					case StepApplied, StepNotRolledBack, StepPartial, StepIndeterminate:
-						res.Steps[j].Status = StepRolledBack
-						res.Steps[j].Recovery = ""
-					}
-				}
-				s.Status = StepRolledBack
-			}
-		}
-	}
-	err := failure
-	if res.Changed && !allRolledBack(res.Steps) {
-		err = errors.Join(ErrPartialApply, failure)
-	}
-	return *res, opErr("ensure", p.name, err)
-}
-
-func allRolledBack(steps []Step) bool {
-	for _, s := range steps {
-		switch s.Status {
-		case StepApplied, StepNotRolledBack, StepRollbackFailed, StepPartial, StepIndeterminate:
-			return false
-		}
-	}
-	return true
+	return res, opErr("ensure", p.name, failure)
 }
 
 // configure writes p.want and reads it back.
