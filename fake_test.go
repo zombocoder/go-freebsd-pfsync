@@ -2,11 +2,13 @@ package pfsync
 
 import (
 	"context"
+	"encoding/binary"
 	"net"
 	"net/netip"
 	"slices"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/zombocoder/go-freebsd-pfsync/internal/abi"
 )
@@ -27,15 +29,20 @@ type fakeKernel struct {
 	partialErr error // returned by set after applying maxupdates only
 	ignorePeer bool  // the kernel drops the peer (as it does on a scope error)
 	setFlagErr error
+
+	statsRaw []byte // net.pfsync.stats; nil: zeros with 17 actions
+	boot     time.Time
+	pf       abi.PFStatus
+	pfErr    error
 }
 
 func newFake() *fakeKernel {
 	return &fakeKernel{
 		mods: modules{PF: true, PFSync: true, OSRelDate: 1501000},
 		ifs: []iface{
-			{Index: 1, Name: "em0", Flags: net.FlagUp, MTU: 1500, Addrs: []netip.Prefix{netip.MustParsePrefix("192.0.2.1/24")}},
+			{Index: 1, Name: "em0", Flags: net.FlagUp | net.FlagRunning, MTU: 1500, Addrs: []netip.Prefix{netip.MustParsePrefix("192.0.2.1/24")}},
 			{Index: 2, Name: "lo0", Flags: net.FlagUp | net.FlagLoopback, MTU: 16384, Addrs: []netip.Prefix{netip.MustParsePrefix("127.0.0.1/8")}},
-			{Index: 3, Name: "vlan100", Flags: net.FlagUp, MTU: 1500, Addrs: []netip.Prefix{
+			{Index: 3, Name: "vlan100", Flags: net.FlagUp | net.FlagRunning, MTU: 1500, Addrs: []netip.Prefix{
 				netip.MustParsePrefix("172.16.100.1/30"), netip.MustParsePrefix("fe80::1/64"), netip.MustParsePrefix("2001:db8:100::1/64")}},
 			{Index: 4, Name: "em1", Flags: 0, MTU: 1280},
 			// pfsync(4) creates pfsync0 in every VNET when it loads.
@@ -161,6 +168,37 @@ func (k *fakeKernel) interfaces() ([]iface, error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	return slices.Clone(k.ifs), nil
+}
+
+func (k *fakeKernel) stats(context.Context) ([]byte, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.statsRaw == nil {
+		return make([]byte, 8*(16+2*17)), nil
+	}
+	return slices.Clone(k.statsRaw), nil
+}
+
+// setCounter sets one counter of net.pfsync.stats by index.
+func (k *fakeKernel) setCounter(i int, v uint64) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.statsRaw == nil {
+		k.statsRaw = make([]byte, 8*(16+2*17))
+	}
+	binary.NativeEndian.PutUint64(k.statsRaw[8*i:], v)
+}
+
+func (k *fakeKernel) settings(context.Context) (rawSettings, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return rawSettings{CarpDemotionFactor: 240, DeferDelayMS: 20, Buckets: 4, BootTime: k.boot}, nil
+}
+
+func (k *fakeKernel) pfStatus() (abi.PFStatus, error) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.pf, k.pfErr
 }
 
 func (k *fakeKernel) close() error { return nil }

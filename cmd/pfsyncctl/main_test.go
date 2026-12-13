@@ -29,6 +29,12 @@ func TestUsage(t *testing.T) {
 	if run(context.Background(), []string{"configure", "--defer", "yes"}, &out, &errb) != 2 {
 		t.Error("defer yes accepted")
 	}
+	if run(context.Background(), []string{"compat", "--peer-versions", "1400,x"}, &out, &errb) != 2 {
+		t.Error("bad peer version accepted")
+	}
+	if run(context.Background(), []string{"stats", "extra"}, &out, &errb) == 0 {
+		t.Error("stats with an argument accepted")
+	}
 }
 
 func parse(t *testing.T, args ...string) pfsync.Config {

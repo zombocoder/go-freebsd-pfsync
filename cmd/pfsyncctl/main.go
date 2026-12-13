@@ -40,6 +40,11 @@ const usage = `usage:
   pfsyncctl status [IFACE] [--json]
   pfsyncctl configure [--interface pfsync0] [settings] [--allow-disruption] [--apply] [--json]
   pfsyncctl validate [--interface pfsync0] [settings] [--json]
+  pfsyncctl stats [--json]
+  pfsyncctl settings [--json]
+  pfsyncctl health [IFACE] [--json]
+  pfsyncctl compat [IFACE] [--peer-version N] [--peer-versions N,N] [--peer-pf-checksum HEX] [--json]
+  pfsyncctl monitor [IFACE] [--interval 2s] [--count N] [--json]
 
 settings:
   --sync-device IF | --no-sync-device
@@ -49,6 +54,10 @@ settings:
 A configuration write while a sync device is set makes the kernel request
 a full state table from the peer and demote CARP until it arrives; such
 changes need --allow-disruption.
+
+Exit codes: 0 success (health: locally ready; compat: compatible),
+1 error, 2 usage, 3 partially applied or indeterminate, 4 not ready
+(health) or not proven compatible (compat).
 `
 
 func main() {
@@ -149,6 +158,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	timeout := fs.Duration("timeout", 10*time.Second, "time limit")
 	var set settings
 	var apply, allowDisruption *bool
+	var peerVersion *uint
+	var peerVersions, peerSum *string
+	var interval *time.Duration
+	var count *int
 	switch cmd {
 	case "configure", "validate":
 		set.register(fs)
@@ -157,7 +170,14 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			fs.Bool("dry-run", false, "show the plan (the default)")
 			allowDisruption = fs.Bool("allow-disruption", false, "permit changes that interrupt replication")
 		}
-	case "probe", "list", "status":
+	case "probe", "list", "status", "stats", "settings", "health":
+	case "compat":
+		peerVersion = fs.Uint("peer-version", 0, "the peer's message version")
+		peerVersions = fs.String("peer-versions", "", "versions the peer's kernel supports, comma-separated")
+		peerSum = fs.String("peer-pf-checksum", "", "the peer's pf ruleset checksum (pfctl -si -v)")
+	case "monitor":
+		interval = fs.Duration("interval", 2*time.Second, "poll interval")
+		count = fs.Int("count", 0, "stop after this many events (0: until interrupted)")
 	case "-h", "--help", "help":
 		fmt.Fprint(stdout, usage)
 		return 0
@@ -177,8 +197,29 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 		pos, args = append(pos, args[0]), args[1:]
 	}
-	ctx, cancel := context.WithTimeout(ctx, *timeout)
-	defer cancel()
+	if cmd != "monitor" {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, *timeout)
+		defer cancel()
+	}
+	name := pfsync.DefaultInterface
+	if len(pos) == 1 {
+		name = pos[0]
+	}
+	var peer pfsync.PeerInfo
+	if cmd == "compat" {
+		peer = pfsync.PeerInfo{Version: pfsync.Version(*peerVersion), PFChecksum: *peerSum}
+		if *peerVersions != "" {
+			for _, f := range strings.Split(*peerVersions, ",") {
+				v, err := strconv.ParseUint(strings.TrimSpace(f), 10, 32)
+				if err != nil {
+					fmt.Fprintf(stderr, "pfsyncctl: --peer-versions: %q is not a version\n", f)
+					return 2
+				}
+				peer.Versions = append(peer.Versions, pfsync.Version(v))
+			}
+		}
+	}
 
 	c, err := pfsync.New()
 	if err != nil {
@@ -235,13 +276,97 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 				printStatus(stdout, s)
 			}
 		})
-	case "status":
+	case "stats":
+		if len(pos) != 0 {
+			return badUsage(stderr)
+		}
+		st, err := c.Statistics(ctx)
+		if err != nil {
+			return fail(stderr, err)
+		}
+		return out(st, func() {
+			fmt.Fprintf(stdout, "scope: %s (all pfsync traffic of this VNET)\nepoch: %s\n", st.Scope, st.Epoch)
+			for _, n := range st.Names {
+				fmt.Fprintf(stdout, "%-14s %d\n", n, st.Counters[n])
+			}
+		})
+	case "settings":
+		if len(pos) != 0 {
+			return badUsage(stderr)
+		}
+		st, err := c.Settings(ctx)
+		if err != nil {
+			return fail(stderr, err)
+		}
+		return out(st, func() {
+			fmt.Fprintf(stdout, "carp_demotion_factor: %d\ndefer_delay: %v\nbuckets: %d\n", st.CarpDemotionFactor, st.DeferDelay, st.Buckets)
+		})
+	case "health":
 		if len(pos) > 1 {
 			return badUsage(stderr)
 		}
-		name := pfsync.DefaultInterface
-		if len(pos) == 1 {
-			name = pos[0]
+		r, err := c.Readiness(ctx, name)
+		if err != nil {
+			return fail(stderr, err)
+		}
+		code := out(r, func() {
+			fmt.Fprintf(stdout, "%s: local %s, peer %s, bulk %s\n", r.Status.Interface, r.Local, r.Peer, r.Bulk)
+			for _, e := range r.Evidence {
+				fmt.Fprintf(stdout, "  %-11s %-11s %s: %s\n", e.Health, e.Source, e.Condition, e.Observation)
+			}
+		})
+		if code == 0 && r.Local != pfsync.HealthReady {
+			return 4
+		}
+		return code
+	case "compat":
+		if len(pos) > 1 {
+			return badUsage(stderr)
+		}
+		r, err := c.Compatibility(ctx, name, peer)
+		if err != nil {
+			return fail(stderr, err)
+		}
+		code := out(r, func() {
+			fmt.Fprintf(stdout, "%s: %s (local version %d, supported %v)\n", r.Interface, r.Verdict, r.LocalVersion, r.LocalVersions)
+			for _, f := range r.Findings {
+				fmt.Fprintf(stdout, "  %-7s %s\n", f.Severity, f.Message)
+			}
+		})
+		if code == 0 && r.Verdict != pfsync.Compatible {
+			return 4
+		}
+		return code
+	case "monitor":
+		if len(pos) > 1 {
+			return badUsage(stderr)
+		}
+		w, err := c.Watch(ctx, pfsync.WatchOptions{Interface: name, PollInterval: *interval})
+		if err != nil {
+			return fail(stderr, err)
+		}
+		defer w.Close()
+		enc := json.NewEncoder(stdout)
+		n := 0
+		for e := range w.Events() {
+			if *asJSON {
+				if err := enc.Encode(e); err != nil {
+					return fail(stderr, err)
+				}
+			} else {
+				printEvent(stdout, e)
+			}
+			if n++; *count > 0 && n >= *count {
+				return 0
+			}
+		}
+		if ctx.Err() != nil {
+			return 0 // interrupted
+		}
+		return 1
+	case "status":
+		if len(pos) > 1 {
+			return badUsage(stderr)
 		}
 		s, err := c.Get(ctx, name)
 		if err != nil {
@@ -275,6 +400,28 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return result(stdout, stderr, *asJSON, res, err)
 	}
 	return badUsage(stderr)
+}
+
+func printEvent(w io.Writer, e pfsync.Event) {
+	at := e.At.Format(time.RFC3339)
+	switch e.Kind {
+	case pfsync.EventSnapshot:
+		fmt.Fprintf(w, "%s snapshot: link %s, bulk %s\n", at, e.Link, e.Bulk)
+	case pfsync.EventConfig:
+		fmt.Fprintf(w, "%s config: %s\n", at, strings.Join(e.Changes, ", "))
+	case pfsync.EventLink:
+		fmt.Fprintf(w, "%s link: %s\n", at, e.Link)
+	case pfsync.EventBulk:
+		fmt.Fprintf(w, "%s bulk: %s\n", at, e.Bulk)
+	case pfsync.EventProblem:
+		for _, p := range e.Problems {
+			fmt.Fprintf(w, "%s problem: %s +%d: %s\n", at, p.Counter, p.Increase, p.Meaning)
+		}
+	case pfsync.EventReset:
+		fmt.Fprintf(w, "%s reset: %s\n", at, e.Delta.Reason)
+	case pfsync.EventError:
+		fmt.Fprintf(w, "%s error: %s\n", at, e.Error)
+	}
 }
 
 func printStatus(w io.Writer, s pfsync.Status) {

@@ -164,3 +164,58 @@ func (c *Conn) SetFlags(ifname string, flags uint32) error {
 	r.Flags, r.High = uint16(flags), uint16(flags>>16)
 	return c.ioctl(SIOCSIFFLAGS, unsafe.Pointer(&r))
 }
+
+// DIOCGETSTATUSNV is _IOWR('D', 21, struct pfioc_nv), 24 bytes.
+const DIOCGETSTATUSNV = 0xc0184415
+
+// pfiocNV is struct pfioc_nv.
+type pfiocNV struct {
+	Data unsafe.Pointer
+	Len  uint64 // size_t: the length of the packed list
+	Size uint64 // size_t: the size of the buffer
+}
+
+var _ = [1]struct{}{}[unsafe.Sizeof(pfiocNV{})-24]
+
+// PFStatus returns the packed list DIOCGETSTATUSNV returns, read from
+// /dev/pf (which needs read access to the device, normally root).
+func PFStatus() ([]byte, error) {
+	fd, err := unix.Open("/dev/pf", unix.O_RDONLY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer unix.Close(fd)
+	ioctl := func(nv *pfiocNV) error {
+		_, _, e := unix.Syscall(unix.SYS_IOCTL, uintptr(fd), DIOCGETSTATUSNV, uintptr(unsafe.Pointer(nv)))
+		if e != 0 {
+			return e
+		}
+		return nil
+	}
+	// The first call (size 0) reports the length; the list can grow
+	// between the calls, so retry a few times on ENOSPC.
+	for range 4 {
+		var nv pfiocNV
+		if err := ioctl(&nv); err != nil {
+			return nil, err
+		}
+		if nv.Len == 0 || nv.Len > maxNV {
+			return nil, fmt.Errorf("DIOCGETSTATUSNV: length %d", nv.Len)
+		}
+		buf := make([]byte, nv.Len+512)
+		nv = pfiocNV{Data: unsafe.Pointer(&buf[0]), Size: uint64(len(buf))}
+		err := ioctl(&nv)
+		runtime.KeepAlive(buf)
+		if errors.Is(err, syscall.ENOSPC) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if nv.Len > uint64(len(buf)) {
+			return nil, fmt.Errorf("DIOCGETSTATUSNV: length %d exceeds the buffer", nv.Len)
+		}
+		return buf[:nv.Len], nil
+	}
+	return nil, fmt.Errorf("DIOCGETSTATUSNV: %w", syscall.ENOSPC)
+}

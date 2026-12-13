@@ -86,8 +86,10 @@ codes: 0 success, 1 error, 2 usage, 3 partially applied or indeterminate.
   destroyed (`if_clone_simple` with one required unit) and no other unit
   can be created.
 - Message versions: 1301 and 1400 on 14.x (default 1400), plus 1500 on
-  15.x (default 1500). Peers must use the same version; the library never
-  changes it unless asked.
+  15.x (default 1500). The version is the format a node sends; a kernel
+  decodes every version it supports, so a 15.x node sending 1500 is
+  unreadable to a 14.x peer (counted there as `badact`). The library
+  never changes the version unless asked.
 - The default peer is the multicast group 224.0.0.240 (ff12::f0 for
   IPv6). A link-local IPv6 peer needs the sync device as zone.
 

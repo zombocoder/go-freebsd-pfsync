@@ -90,6 +90,8 @@ func TestABIProbe(t *testing.T) {
 		"SIOCGETPFSYNCNV":                native.SIOCGETPFSYNCNV,
 		"SIOCGIFFLAGS":                   native.SIOCGIFFLAGS,
 		"SIOCSIFFLAGS":                   native.SIOCSIFFLAGS,
+		"DIOCGETSTATUSNV":                native.DIOCGETSTATUSNV,
+		"sizeof.pfioc_nv":                24,
 		"PFSYNCF_OK":                     abi.FlagOK,
 		"PFSYNCF_DEFER":                  abi.FlagDefer,
 		"INADDR_PFSYNC_GROUP":            0xe00000f0,
@@ -106,6 +108,9 @@ func TestABIProbe(t *testing.T) {
 		if w != 0 && got != w {
 			t.Errorf("%s = %d, Go has %d", k, got, w)
 		}
+	}
+	if want := 8 * (uint64(len(abi.StatNames)) + 2*nums["PFSYNC_ACT_MAX"]); nums["sizeof.pfsyncstats"] != want {
+		t.Errorf("sizeof(struct pfsyncstats) = %d, the decoder expects %d", nums["sizeof.pfsyncstats"], want)
 	}
 	_, def := abi.SupportedVersions(osreldate(t))
 	if nums["PFSYNC_MSG_VERSION_DEFAULT"] != uint64(def) {

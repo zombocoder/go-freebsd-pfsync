@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"net/netip"
+	"time"
 
 	"github.com/zombocoder/go-freebsd-pfsync/internal/abi"
 )
@@ -20,7 +21,20 @@ type backend interface {
 	flags(ifname string) (uint32, error)
 	setFlags(ifname string, f uint32) error
 	interfaces() ([]iface, error)
+	// stats returns net.pfsync.stats raw; settings the pfsync sysctls.
+	stats(ctx context.Context) ([]byte, error)
+	settings(ctx context.Context) (rawSettings, error)
+	// pfStatus reads pf's status (DIOCGETSTATUSNV); it needs read
+	// access to /dev/pf.
+	pfStatus() (abi.PFStatus, error)
 	close() error
+}
+
+type rawSettings struct {
+	CarpDemotionFactor int64
+	DeferDelayMS       uint64
+	Buckets            uint64
+	BootTime           time.Time // kern.boottime: counters start at zero then
 }
 
 type modules struct {

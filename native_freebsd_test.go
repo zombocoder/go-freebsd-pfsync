@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -312,5 +313,83 @@ func TestNativeUnprivileged(t *testing.T) {
 	}
 	if _, err := c.Ensure(ctx, Config{Enabled: ptr(true)}, EnsureOptions{AllowDisruption: true}); !errors.Is(err, ErrPermission) {
 		t.Fatalf("up: %v", err)
+	}
+}
+
+// TestNativeM2 checks statistics, settings, readiness and Watch against
+// sysctl(8) in the jail (root, pf and pfsync loaded).
+func TestNativeM2(t *testing.T) {
+	if os.Getenv("PFSYNC_LIVE") == "" {
+		t.Skip("set PFSYNC_LIVE=1 in a disposable VNET jail (scripts/vnet-test.sh)")
+	}
+	c, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	ctx := context.Background()
+	ev := map[string]any{}
+	defer func() { writeEvidence(t, "m2.json", ev) }()
+
+	st, err := c.Statistics(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := 15
+	if osreldate(t) >= 1500000 {
+		want = 17
+	}
+	if st.Actions != want || st.Scope != ScopeVNET || len(st.Names) != 16+2*want {
+		t.Fatalf("statistics: %d actions, %d counters", st.Actions, len(st.Names))
+	}
+	ev["actions"], ev["epoch"] = st.Actions, st.Epoch
+	sysctlN := func(name string) string {
+		out, err := exec.Command("sysctl", "-n", name).Output()
+		if err != nil {
+			t.Fatalf("sysctl %s: %v", name, err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	set, err := c.Settings(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strconv.FormatInt(set.CarpDemotionFactor, 10) != sysctlN("net.pfsync.carp_demotion_factor") ||
+		strconv.FormatInt(set.DeferDelay.Milliseconds(), 10) != sysctlN("net.pfsync.defer_delay") ||
+		strconv.FormatUint(set.Buckets, 10) != sysctlN("net.pfsync.pfsync_buckets") {
+		t.Fatalf("settings %+v differ from sysctl", set)
+	}
+	ev["settings"] = set
+
+	// The kernel's default pfsync0: down, no sync device, pf disabled in
+	// this jail.
+	r, err := c.Readiness(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Local != HealthUnavailable || r.PFEnabled == nil || *r.PFEnabled || r.Peer != HealthUnknown {
+		t.Fatalf("readiness: %+v", r)
+	}
+	ev["readiness_default"] = r.Evidence
+
+	w, err := c.Watch(ctx, WatchOptions{PollInterval: 100 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	if e := <-w.Events(); e.Kind != EventSnapshot {
+		t.Fatalf("first event %+v", e)
+	}
+	defer c.Ensure(ctx, Config{MaxUpdates: ptr(uint8(128))}, EnsureOptions{AllowDisruption: true})
+	if _, err := c.Ensure(ctx, Config{MaxUpdates: ptr(uint8(7))}, EnsureOptions{AllowDisruption: true}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case e := <-w.Events():
+		if e.Kind != EventConfig || !slices.Contains(e.Changes, "maxupd 128 -> 7") {
+			t.Fatalf("event %+v", e)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("no config event")
 	}
 }

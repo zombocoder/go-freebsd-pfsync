@@ -4,9 +4,12 @@ package pfsync
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
+	"time"
 
 	"github.com/zombocoder/go-freebsd-pfsync/internal/abi"
 	"github.com/zombocoder/go-freebsd-pfsync/internal/native"
@@ -106,6 +109,47 @@ func (b *nativeBackend) interfaces() ([]iface, error) {
 		out = append(out, i)
 	}
 	return out, nil
+}
+
+func (b *nativeBackend) stats(ctx context.Context) ([]byte, error) {
+	return b.sys.GetRaw(ctx, "net.pfsync.stats")
+}
+
+func (b *nativeBackend) settings(ctx context.Context) (rawSettings, error) {
+	var s rawSettings
+	var err error
+	if s.CarpDemotionFactor, err = b.sys.GetInt(ctx, "net.pfsync.carp_demotion_factor"); err != nil {
+		return s, err
+	}
+	if s.DeferDelayMS, err = b.sys.GetUint(ctx, "net.pfsync.defer_delay"); err != nil {
+		return s, err
+	}
+	if s.Buckets, err = b.sys.GetUint(ctx, "net.pfsync.pfsync_buckets"); err != nil {
+		return s, err
+	}
+	raw, err := b.sys.GetRaw(ctx, "kern.boottime")
+	if err != nil {
+		return s, err
+	}
+	if len(raw) != 16 { // struct timeval on a 64-bit platform
+		return s, fmt.Errorf("%w: kern.boottime is %d bytes", ErrABI, len(raw))
+	}
+	sec := int64(binary.NativeEndian.Uint64(raw))
+	usec := int64(binary.NativeEndian.Uint64(raw[8:]))
+	s.BootTime = time.Unix(sec, usec*1000).UTC()
+	return s, nil
+}
+
+func (b *nativeBackend) pfStatus() (abi.PFStatus, error) {
+	raw, err := native.PFStatus()
+	if err != nil {
+		return abi.PFStatus{}, err
+	}
+	l, err := nvlist.Unmarshal(raw)
+	if err != nil {
+		return abi.PFStatus{}, err
+	}
+	return abi.DecodePFStatus(l)
 }
 
 func (b *nativeBackend) close() error {

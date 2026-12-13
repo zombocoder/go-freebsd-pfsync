@@ -13,8 +13,10 @@ import (
 // accepted.
 const DefaultInterface = "pfsync0"
 
-// Version is a pfsync message version (ifconfig's "version"). Peers
-// must use the same version.
+// Version is a pfsync message version (ifconfig's "version"): the format
+// this node sends. A kernel decodes every version it supports, whatever
+// its own setting, so each side must send one the other supports (see
+// Compatibility).
 type Version uint32
 
 // Message versions.

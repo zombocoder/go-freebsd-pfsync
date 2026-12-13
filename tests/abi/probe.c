@@ -14,6 +14,7 @@
 
 #include <net/if.h>
 #include <net/if_pfsync.h>
+#include <net/pfvar.h>
 #include <netinet/in.h>
 
 #include <stddef.h>
@@ -77,6 +78,8 @@ main(void)
 	P("SIOCGETPFSYNCNV", SIOCGETPFSYNCNV);
 	P("SIOCGIFFLAGS", SIOCGIFFLAGS);
 	P("SIOCSIFFLAGS", SIOCSIFFLAGS);
+	P("DIOCGETSTATUSNV", DIOCGETSTATUSNV);
+	P("sizeof.pfioc_nv", sizeof(struct pfioc_nv));
 	P("PFSYNCF_OK", PFSYNCF_OK);
 	P("PFSYNCF_DEFER", PFSYNCF_DEFER);
 	P("PFSYNC_MSG_VERSION_DEFAULT", PFSYNC_MSG_VERSION_DEFAULT);

@@ -1,6 +1,7 @@
 package abi
 
 import (
+	"encoding/binary"
 	"errors"
 	"net/netip"
 	"testing"
@@ -164,4 +165,49 @@ func FuzzDecode(f *testing.F) {
 			t.Fatalf("decoded config does not encode: %v", err)
 		}
 	})
+}
+
+func TestDecodeStats(t *testing.T) {
+	for _, acts := range []int{15, 17, 18} {
+		n := len(StatNames) + 2*acts
+		b := make([]byte, 8*n)
+		for i := range n {
+			binary.NativeEndian.PutUint64(b[8*i:], uint64(i+1))
+		}
+		s, err := DecodeStats(b)
+		if err != nil || s.Actions != acts || len(s.Counters) != n {
+			t.Fatalf("%d actions: %+v %v", acts, s, err)
+		}
+		if c := s.Counters[0]; c.Name != "ipackets" || c.Value != 1 {
+			t.Errorf("first: %+v", c)
+		}
+		if c := s.Counters[len(StatNames)+10]; c.Name != "in.bus" || c.Value != uint64(len(StatNames)+11) {
+			t.Errorf("in.bus: %+v", c)
+		}
+		if c := s.Counters[n-1]; c.Value != uint64(n) || (acts == 17 && c.Name != "out.upd_1500") || (acts == 18 && c.Name != "out.act17") {
+			t.Errorf("last: %+v", c)
+		}
+	}
+	for _, size := range []int{0, 7, 8 * 16, 8 * 17, 8 * (16 + 2*65)} {
+		if _, err := DecodeStats(make([]byte, size)); !errors.Is(err, ErrMalformed) {
+			t.Errorf("%d bytes: %v", size, err)
+		}
+	}
+}
+
+func TestDecodePFStatus(t *testing.T) {
+	s, err := DecodePFStatus(nvlist.New().AddBool("running", true).AddNumber("states", 7).AddNumber("hostid", 9))
+	if err != nil || !s.Running || s.States != 7 || s.HostID != 9 {
+		t.Fatalf("%+v %v", s, err)
+	}
+	sum := []byte("0123456789abcdef")
+	if s, err := DecodePFStatus(nvlist.New().AddBool("running", false).AddNumber("states", 0).AddBinary("chksum", sum)); err != nil || string(s.Checksum) != string(sum) {
+		t.Errorf("checksum: %+v %v", s, err)
+	}
+	if _, err := DecodePFStatus(nvlist.New().AddBool("running", false).AddNumber("states", 0).AddBinary("chksum", sum[:3])); !errors.Is(err, ErrMalformed) {
+		t.Errorf("short checksum: %v", err)
+	}
+	if _, err := DecodePFStatus(nvlist.New().AddNumber("running", 1).AddNumber("states", 1)); !errors.Is(err, ErrMalformed) {
+		t.Error(err)
+	}
 }
