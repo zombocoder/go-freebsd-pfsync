@@ -1,0 +1,50 @@
+{
+  "actions": 15,
+  "epoch": "boot 2026-12-13T13:15:16.957311Z",
+  "freebsd-version": [
+    "14.5-RELEASE",
+    "14.5-RELEASE"
+  ],
+  "hw.machine_arch": "amd64",
+  "kern.osreldate": "1405000",
+  "kern.osrelease": "14.5-RELEASE",
+  "readiness_default": [
+    {
+      "source": "pf",
+      "condition": "pf is running",
+      "observation": "pf is disabled: no states are created to replicate",
+      "health": "unavailable",
+      "confidence": "observed",
+      "at": "2026-12-13T13:15:41.2228888Z"
+    },
+    {
+      "source": "interface",
+      "condition": "pfsync0 is up",
+      "observation": "down: pfsync neither sends nor processes updates",
+      "health": "unavailable",
+      "confidence": "observed",
+      "at": "2026-12-13T13:15:41.2228888Z"
+    },
+    {
+      "source": "sync-device",
+      "condition": "a sync device is set",
+      "observation": "none: nothing is sent or received",
+      "health": "unavailable",
+      "confidence": "observed",
+      "at": "2026-12-13T13:15:41.2228888Z"
+    },
+    {
+      "source": "peer",
+      "condition": "the peer is replicating",
+      "observation": "not observable from this node",
+      "health": "unknown",
+      "confidence": "none",
+      "at": "2026-12-13T13:15:41.2228888Z"
+    }
+  ],
+  "settings": {
+    "carp_demotion_factor": 240,
+    "defer_delay": 20000000,
+    "buckets": 8
+  }
+}

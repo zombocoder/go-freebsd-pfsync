@@ -2,6 +2,7 @@
   "constants": {
     "AF_INET": 2,
     "AF_INET6": 28,
+    "DIOCGETSTATUSNV": 3222815765,
     "IFF_UP": 1,
     "IFNAMSIZ": 16,
     "IFR_CAP_NV_MAXBUFSIZE": 2097152,
@@ -23,6 +24,7 @@
     "offsetof.sin6_scope_id": 24,
     "offsetof.sin_addr": 4,
     "sizeof.ifreq": 32,
+    "sizeof.pfioc_nv": 24,
     "sizeof.pfsyncstats": 368,
     "sizeof.sockaddr_in": 16,
     "sizeof.sockaddr_in6": 28

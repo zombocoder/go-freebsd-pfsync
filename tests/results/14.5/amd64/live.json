@@ -29,7 +29,7 @@
     "version": 1400,
     "sync_ok": false,
     "mtu": 1500,
-    "observed_at": "2026-12-13T12:49:11.96543149Z"
+    "observed_at": "2026-12-13T13:15:41.144414776Z"
   },
   "freebsd-version": [
     "14.5-RELEASE",
@@ -50,7 +50,7 @@
     "version": 1400,
     "sync_ok": true,
     "mtu": 1500,
-    "observed_at": "2026-12-13T12:49:11.925672328Z"
+    "observed_at": "2026-12-13T13:15:41.125640166Z"
   },
   "kern.osreldate": "1405000",
   "kern.osrelease": "14.5-RELEASE",

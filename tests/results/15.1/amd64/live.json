@@ -30,7 +30,7 @@
     "version": 1500,
     "sync_ok": false,
     "mtu": 1500,
-    "observed_at": "2026-12-13T12:49:05.533173479Z"
+    "observed_at": "2026-12-13T13:16:19.741091795Z"
   },
   "freebsd-version": [
     "15.1-RELEASE-p6",
@@ -51,7 +51,7 @@
     "version": 1500,
     "sync_ok": true,
     "mtu": 1500,
-    "observed_at": "2026-12-13T12:49:05.521242088Z"
+    "observed_at": "2026-12-13T13:16:19.731002664Z"
   },
   "kern.osreldate": "1501000",
   "kern.osrelease": "15.1-RELEASE-p6",

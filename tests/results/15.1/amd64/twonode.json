@@ -1,0 +1,38 @@
+{
+  "a_delta": {
+    "opackets": 2,
+    "out.eof": 2,
+    "out.ins_1500": 1,
+    "out.upd_c": 1
+  },
+  "at": "2026-12-13T13:16:30Z",
+  "b_bulk_completed_after": "5.052801434s",
+  "b_delta": {
+    "in.eof": 2,
+    "in.ins_1500": 1,
+    "in.upd_c": 1,
+    "ipackets": 2
+  },
+  "carp_demotion_factor": 240,
+  "demotion_while_pending": 240,
+  "freebsd-version": [
+    "15.1-RELEASE-p6",
+    "15.1-RELEASE-p6"
+  ],
+  "hw.machine_arch": "amd64",
+  "icmp_replicated_after": "2.396538ms",
+  "jails": [
+    "gopfsyncA1879",
+    "gopfsyncB1879"
+  ],
+  "kern.osreldate": "1501000",
+  "kern.osrelease": "15.1-RELEASE-p6",
+  "mixed_version": "1301",
+  "restart_bulk_after": "218.501416ms",
+  "result": "pass",
+  "versions": [
+    1301,
+    1400,
+    1500
+  ]
+}
